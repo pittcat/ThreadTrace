@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { trendTag } from './Daily'
 import ReportMeta from './ReportMeta'
+import { linkifyEvidence } from './evidence'
 
 export function isoWeekKey(d = new Date()) {
   const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))
@@ -69,7 +70,7 @@ export default function WeeklyView() {
               <Link to={`/story/${s.story_id}`}><strong>{s.title}</strong></Link> {trendTag(s.trend_class)}
               <p style={{ margin: '4px 0', fontSize: 13 }}><span className="tag">痛点</span>{s.pain_point}</p>
               <p style={{ margin: '4px 0', fontSize: 13 }}><span className="tag">方案</span>{s.solution}</p>
-              <p className="dim" style={{ margin: '4px 0', fontSize: 13 }}>{s.embedded_significance}</p>
+              <p className="dim" style={{ margin: '4px 0', fontSize: 13 }}>{linkifyEvidence(s.embedded_significance, (s as any).evidence_urls, `w${s.story_id}`)}</p>
             </div>
           ))}
         </div>

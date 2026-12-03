@@ -60,3 +60,13 @@ label { display: block; font-size: 13px; color: var(--ink-dim); margin: 12px 0 4
 .stitch .seam { width: 22px; height: 0; border-top: 2px dashed var(--teal); }
 
 .section-title { font-family: var(--mono); font-size: 13px; color: var(--teal); text-transform: uppercase; letter-spacing: 1px; margin: 20px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+
+/* 证据引用编号链接：小巧上标感，不破坏正文流 */
+.evidence-ref {
+  font-size: 11px;
+  margin: 0 2px;
+  text-decoration: none;
+  color: var(--accent, #4f8ef7);
+  vertical-align: super;
+}
+.evidence-ref:hover { text-decoration: underline; }

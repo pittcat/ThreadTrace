@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { trendTag } from './Daily'
 import ReportMeta from './ReportMeta'
+import { linkifyEvidence } from './evidence'
 
 function monthKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
@@ -72,7 +73,7 @@ export default function MonthlyView() {
               <span className="dim mono">{String(i + 1).padStart(2, '0')}.</span>{' '}
               {s.story_id ? <Link to={`/story/${s.story_id}`}><strong>{s.title}</strong></Link> : <strong>{s.title}</strong>}
               {' '}{trendTag(s.trend_class)}
-              <br /><span className="dim" style={{ fontSize: 13 }}>{s.embedded_significance}</span>
+              <br /><span className="dim" style={{ fontSize: 13 }}>{linkifyEvidence(s.embedded_significance, (s as any).evidence_urls, `m${s.story_id}`)}</span>
             </p>
           ))}
         </div>

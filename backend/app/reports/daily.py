@@ -82,6 +82,8 @@ def build_story_item(db: Session, story: Story, thread: Thread,
         "pinned": db.scalar(select(Pin).where(Pin.thread_id == thread.id)) is not None,
         "source_url": first.source_url if first else "",
         "incomplete_series": thread.incomplete_series,
+        # 证据链接化：正文内 <message-id> 引用 → 原文 URL 映射（按时间序，前端编号渲染）
+        "evidence_urls": {m.message_id: m.source_url for m in messages if m.source_url},
     }
     return item
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, StoryCard } from '../api'
 import ReportMeta from './ReportMeta'
+import { linkifyEvidence } from './evidence'
 
 export function trendTag(cls: string) {
   if (cls === 'landing') return <span className="tag trend-strong">落地</span>
@@ -128,7 +129,7 @@ export default function DailyView() {
             {s.lifecycle_stage && <span className="tag">{s.lifecycle_stage}</span>}
             {s.message_count} 封邮件 · 嵌入式相关性 {(s.relevance_score * 100).toFixed(0)}%
           </p>
-          {s.embedded_significance && <p style={{ margin: '6px 0' }}>{s.embedded_significance}</p>}
+          {s.embedded_significance && <p style={{ margin: '6px 0' }}>{linkifyEvidence(s.embedded_significance, (s as any).evidence_urls, `d${s.story_id}`)}</p>}
           {s.status === 'failed' && <p className="error-text">失败原因:{s.fail_reason} — 可进入详情页重试</p>}
         </div>
       ))}

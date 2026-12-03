@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { api } from '../api'
 import { trendTag } from './Daily'
+import { linkifyEvidence, evidenceMapFromMessages } from './evidence'
 
 export default function StoryView() {
   const { id } = useParams()
@@ -11,6 +12,7 @@ export default function StoryView() {
   const [error, setError] = useState('')
 
   const load = () => {
+    setError('')  // 路由内切换 story（/story/A → /story/B）时必须清掉旧错误态
     api.story(Number(id)).then(setStory).catch((e) => setError(String(e)))
   }
   useEffect(load, [id])
@@ -37,6 +39,7 @@ export default function StoryView() {
   const positions: any[] = story.positions || []
   const lifecycle: any[] = story.lifecycle || []
   const messages: any[] = story.messages || []
+  const evMap = evidenceMapFromMessages(messages)
   const links: any[] = story.series_links || []
   const needsRealReanalysis = Boolean(story.needs_real_reanalysis)
 
@@ -86,9 +89,9 @@ export default function StoryView() {
       {story.status === 'completed' && !needsRealReanalysis && (
         <>
           <div className="card">
-            <h3>痛点</h3><p>{story.pain_point}</p>
-            <h3>方案</h3><p>{story.solution}</p>
-            <h3>嵌入式意义</h3><p>{story.embedded_significance}</p>
+            <h3>痛点</h3><p>{linkifyEvidence(story.pain_point, evMap, 'pain')}</p>
+            <h3>方案</h3><p>{linkifyEvidence(story.solution, evMap, 'sol')}</p>
+            <h3>嵌入式意义</h3><p>{linkifyEvidence(story.embedded_significance, evMap, 'sig')}</p>
           </div>
 
           {positions.length > 0 && (
@@ -96,9 +99,9 @@ export default function StoryView() {
               <h3>各方立场</h3>
               {positions.map((p, i) => (
                 <p key={i} style={{ fontSize: 13 }}>
-                  <strong>{p.who || p.role || p.camp}</strong>：{p.stance || p.position || p.summary}
+                  <strong>{p.who || p.role || p.camp}</strong>：{linkifyEvidence(p.stance || p.position || p.summary || '', evMap, `pos${i}`)}
                   {(p.message_ref || p.evidence_ids?.length) && (
-                    <span className="dim">（{p.message_ref || `${p.evidence_ids.length} 条原文证据`}）</span>
+                    <span className="dim">（{linkifyEvidence(p.message_ref || `${p.evidence_ids.length} 条原文证据`, evMap, `posr${i}`)}）</span>
                   )}
                 </p>
               ))}
@@ -141,8 +144,9 @@ export default function StoryView() {
       {messages.length > 0 && (
         <div className="card">
           <h3>原文溯源（{messages.length} 封）</h3>
-          {messages.map((m) => (
+          {messages.map((m, i) => (
             <p key={m.message_id} style={{ fontSize: 12, margin: '4px 0' }}>
+              <span className="dim mono">[{i + 1}]</span>{' '}
               <span className="dim mono">{m.sent_at.slice(0, 16).replace('T', ' ')}</span>{' '}
               <a href={m.source_url} target="_blank" rel="noreferrer">{m.subject}</a>{' '}
               <span className="dim">— {m.sender}</span>
