@@ -375,6 +375,35 @@ def reanalyze_mock_job(job_id: str):
     return job
 
 
+class AnalyzePendingIn(BaseModel):
+    limit: int = 100
+
+
+@router.post("/analysis/analyze-pending")
+def start_analyze_pending(body: AnalyzePendingIn, db: Session = Depends(get_db)):
+    """手动补批：分析全部「从未分析过」的线程（调度器每轮采集后也会自动跑）。
+
+    无需 confirm——这是系统既定的自动行为，此处仅是提前触发/补漏。
+    """
+    creds = resolve_credentials(db)
+    if not creds["api_key"] and not mock_mode_enabled():
+        raise HTTPException(400, "auth_config")
+    from app.services.autoanalyze_service import start_analyze_pending_job
+    try:
+        return start_analyze_pending_job(limit=body.limit)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/analysis/analyze-pending/{job_id}")
+def analyze_pending_job(job_id: str):
+    from app.services.autoanalyze_service import get_analyze_pending_job
+    job = get_analyze_pending_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return job
+
+
 @router.get("/threads")
 def list_threads(status: str = "", limit: int = 100, db: Session = Depends(get_db)):
     query = select(Thread).order_by(Thread.last_activity_at.desc()).limit(limit)

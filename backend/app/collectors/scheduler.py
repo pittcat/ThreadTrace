@@ -20,7 +20,11 @@ COLLECT_INTERVAL_MINUTES = 360  # 6 小时一档：日 4 次，礼貌且足够�
 
 
 def collect_job():
-    """调度入口：独立会话，异常不外抛（APScheduler 会吞掉但会断日志链）。"""
+    """调度入口：独立会话，异常不外抛（APScheduler 会吞掉但会断日志链）。
+
+    采集完成后链式自动分析未分析线程（用户裁决：采集闭环必须走到故事层，
+    否则新数据永远不会出现在报告里）。分析自带会话管理，此处不共享 db。
+    """
     from app.services.collect_service import collect_all_enabled
     db = SessionLocal()
     try:
@@ -31,6 +35,8 @@ def collect_job():
         logger.exception("scheduled collect crashed")
     finally:
         db.close()
+    from app.services.autoanalyze_service import run_post_collect_analysis
+    run_post_collect_analysis()
 
 
 def create_scheduler(interval_minutes: int = COLLECT_INTERVAL_MINUTES,
