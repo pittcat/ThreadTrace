@@ -97,9 +97,9 @@ export default function DailyView() {
       )}
 
       <div className="row" style={{ marginBottom: 14, marginTop: 14 }}>
-        {(['all', 'linux', 'llvm'] as const).map((f) => (
+        {(['all', 'linux'] as const).map((f) => (
           <button key={f} className={`btn small ${filter === f ? '' : 'ghost'}`} onClick={() => setFilter(f)}>
-            {f === 'all' ? '全部' : f === 'linux' ? 'Linux' : 'LLVM'}
+            {f === 'all' ? '全部' : 'Linux'}
           </button>
         ))}
       </div>
