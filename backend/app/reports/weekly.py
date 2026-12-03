@@ -19,8 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analysis.provenance import story_reportable
-from app.db.models import (NoiseEntry, Pin, RawMessage, Report, Story, Term,
-                           Thread)
+from app.db.models import (NoiseEntry, Pin, RawMessage, Report, Source,
+                           Story, Term, Thread)
 from app.reports.daily import build_story_item
 from app.scoring.service import load_weights
 
@@ -41,6 +41,39 @@ def thread_in_window(t: Thread, start: datetime, end: datetime) -> bool:
     first = t.started_at.replace(tzinfo=timezone.utc) if t.started_at.tzinfo is None else t.started_at
     # 与窗口有交集即算活跃（跨周长线不被切碎，§7.2(5) 意图）
     return first < end and last >= start
+
+
+def select_with_source_diversity(items: list[dict], thread_sources: dict[int, set],
+                                 enabled_sources: set[str], limit: int) -> list[dict]:
+    """源多样性保底（用户裁决 2026-12）：每个启用源在本周有合格故事时保底 1 席。
+
+    动机：纯分数排序结构性偏爱长热帖（内核大线程），小社区高质量短线程
+    （nuttx/zephyr 等）永远挤不进 Top-N——但它们是用户显式启用的关注源。
+    保底后剩余席位仍按分数填满；目标规模 = max(limit, 保底数)。
+    diversity_pick 标记入报告（透明纪律：读者能分辨保底席位与分数席位）。
+    """
+    selected: dict[int, dict] = {}
+    guaranteed: set[int] = set()
+    for src in sorted(enabled_sources):
+        for item in items:  # items 已按 sort_score 降序
+            if item["thread_id"] in selected:
+                continue
+            if src in thread_sources.get(item["thread_id"], set()):
+                selected[item["thread_id"]] = item
+                guaranteed.add(item["thread_id"])
+                break
+    target = max(limit, len(guaranteed))
+    for item in items:
+        if len(selected) >= target:
+            break
+        if item["thread_id"] not in selected:
+            selected[item["thread_id"]] = item
+    out = list(selected.values())
+    for it in out:
+        if it["thread_id"] in guaranteed:
+            it["diversity_pick"] = True
+    out.sort(key=lambda x: x["sort_score"], reverse=True)
+    return out
 
 
 def generate_weekly(db: Session, week_key: str) -> dict:
@@ -101,9 +134,20 @@ def generate_weekly(db: Session, week_key: str) -> dict:
                  and story_reportable(db, stories_by_thread[t.id])
                  and t.id not in noise_ids]
     items = [build_story_item(db, s, t, weights, "standard") for t, s in completed]
+
+    # 线程→源归属（跨列表合并线程可属多源；source_ids 记在消息上）
+    active_ids = {t.id for t in active}
+    thread_sources: dict[int, set] = {}
+    for sij, tid in db.query(RawMessage.source_ids_json, RawMessage.thread_id).filter(
+            RawMessage.thread_id.in_(active_ids)):
+        if tid:
+            thread_sources.setdefault(tid, set()).update(json.loads(sij or "[]"))
+    enabled_sources = {s.subsource_key for s in db.scalars(select(Source).where(Source.enabled == True))}  # noqa: E712
+
+    selected_items = select_with_source_diversity(items, thread_sources, enabled_sources, DEEP_STORY_LIMIT)
     items.sort(key=lambda x: x["sort_score"], reverse=True)
     deep_stories = []
-    for item in items[:DEEP_STORY_LIMIT]:
+    for item in selected_items:
         story = stories_by_thread[item["thread_id"]]
         deep_stories.append({
             **item,
