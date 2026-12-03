@@ -229,6 +229,32 @@ def delete_model_key(db: Session = Depends(get_db)):
 
 
 # ---------- 采集与分析触发 ----------
+@router.get("/collect/schedule")
+def collect_schedule(db: Session = Depends(get_db)):
+    """采集调度概览：默认间隔 + 各启用源最近一次采集水印（REQ-E2 设置页展示）。"""
+    from app.collectors.scheduler import COLLECT_INTERVAL_MINUTES
+    rows = db.scalars(select(FetchRun).order_by(FetchRun.id.desc()).limit(500)).all()
+    latest: dict[str, FetchRun] = {}
+    for r in rows:
+        latest.setdefault(r.source_key, r)  # 倒序遍历，首个即最新
+    sources = db.scalars(select(Source).where(Source.enabled.is_(True))).all()
+    items = []
+    for s in sources:
+        run = latest.get(s.subsource_key)
+        items.append({
+            "subsource_key": s.subsource_key,
+            "display_name": s.display_name,
+            "last_started_at": run.started_at.isoformat() if run else None,
+            "last_status": run.status if run else None,
+            "last_created": run.created if run else None,
+            "last_error": run.error if run else None,
+        })
+    return {"interval_minutes": COLLECT_INTERVAL_MINUTES,
+            "interval_hours": COLLECT_INTERVAL_MINUTES / 60,
+            "sources": items}
+
+
+
 @router.post("/collect/{subsource_key}")
 def trigger_collect(subsource_key: str, db: Session = Depends(get_db)):
     from app.services.collect_service import collect_source
@@ -394,11 +420,35 @@ def daily_report(date: str, db: Session = Depends(get_db)):
     if report:
         return sanitize_report_content(db, json.loads(report.content_json))
     # 无预生成报告时实时组装（M1 切片行为保留；正式路径走 POST generate）
+    from app.reports.daily import utc_window_for_date
+    start, end = utc_window_for_date(date)
     stories = db.scalars(select(Story).order_by(Story.id.desc()).limit(50)).all()
     reportable = [s for s in stories if story_reportable(db, s)]
-    return {"date": date, "stories": [story_card(db, s) for s in reportable],
+    # 与持久化报告同构的时间元信息：实时组装的"生成时间"即打开瞬间
+    now = datetime.now(timezone.utc)
+    window_msgs = db.scalars(select(RawMessage).where(
+        RawMessage.sent_at >= start, RawMessage.sent_at < end)).all()
+    src_stats: dict[str, dict] = {}
+    for m in window_msgs:
+        for sk in json.loads(m.source_ids_json or "[]"):
+            entry = src_stats.setdefault(
+                sk, {"new_messages": 0, "community": m.community, "_threads": set()})
+            entry["new_messages"] += 1
+            if m.thread_id:
+                entry["_threads"].add(m.thread_id)
+    source_activity = [
+        {"subsource_key": k, "new_messages": v["new_messages"],
+         "active_threads": len(v["_threads"]), "community": v["community"]}
+        for k, v in sorted(src_stats.items())
+    ]
+    return {"date": date, "kind": "daily",
+            "window": {"start": start.isoformat(), "end": end.isoformat(),
+                       "semantics": "utc_half_open"},
+            "source_activity": source_activity,
+            "stories": [story_card(db, s) for s in reportable],
             "mock_excluded_count": len(stories) - len(reportable),
-            "generated": "live"}
+            "generated": "live",
+            "generated_at": now.isoformat()}
 
 
 @router.post("/reports/daily/{date}/generate")

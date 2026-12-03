@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { trendTag } from './Daily'
+import ReportMeta from './ReportMeta'
 
 export function isoWeekKey(d = new Date()) {
   const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))
@@ -36,7 +37,9 @@ export default function WeeklyView() {
           {generating ? '生成中…' : '生成/重新生成'}
         </button>
       </h2>
-      {error && !report && <div className="card dim">{error.includes('404') ? '本周报告尚未生成——点击上方按钮生成。' : error}</div>}
+      <ReportMeta report={report}
+                  cadence="按 ISO 周为单位（周一至周日 UTC，周报窗口）· 手动触发生成——不自动更新，生成时间见下方" />
+      {error && !report && <div className="card dim">{error.includes('404') ? '本周报告尚未生成——点击上方按钮生成。周报不自动更新，生成后即为本期快照。' : error}</div>}
 
       {ov && (
         <div className="card">

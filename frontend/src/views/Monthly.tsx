@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { trendTag } from './Daily'
+import ReportMeta from './ReportMeta'
 
 function monthKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
@@ -47,7 +48,9 @@ export default function MonthlyView() {
       <p className="dim" style={{ fontSize: 13 }}>
         月报回答的是二阶问题：正在发生的事情正在怎样变化。迁移矩阵为按周重放的重建值（非当时实见）。
       </p>
-      {error && !report && <div className="card dim">{error.includes('404') ? '本月报告尚未生成——点击上方按钮生成。' : error}</div>}
+      <ReportMeta report={report}
+                  cadence="按 UTC 自然月为单位 · 手动触发生成——不自动更新，生成时间见下方；迁移矩阵为按周重放的重建值" />
+      {error && !report && <div className="card dim">{error.includes('404') ? '本月报告尚未生成——点击上方按钮生成。月报不自动更新，生成后即为本期快照。' : error}</div>}
 
       {num && (
         <div className="card" style={{ fontSize: 13 }}>

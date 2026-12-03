@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, StoryCard } from '../api'
+import ReportMeta from './ReportMeta'
 
 export function trendTag(cls: string) {
   if (cls === 'landing') return <span className="tag trend-strong">落地</span>
@@ -48,6 +49,9 @@ export default function DailyView() {
           {generating ? '生成中…' : '重新生成'}
         </button>
       </h2>
+
+      <ReportMeta report={report}
+                  cadence="按 UTC 自然天为单位 · 源采集每 6 小时自动进行 · 「重新生成」持久化当日快照，否则实时组装" />
 
       {report?.source_activity && (
         <div className="card dim" style={{ fontSize: 13 }}>

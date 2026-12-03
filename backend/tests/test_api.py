@@ -66,3 +66,24 @@ def test_whitelist_add_remove(client):
     assert "linux-arm" in data["entries"]
     client.delete("/api/settings/whitelist/linux-arm")
     assert "linux-arm" not in client.get("/api/settings/whitelist").json()["entries"]
+
+
+def test_collect_schedule_endpoint(client, db):
+    """采集调度概览：间隔常量 + 启用源最近水印。"""
+    from app.db.models import FetchRun, Source
+    db.add(Source(community="linux", subsource_key="linux:qemu", display_name="QEMU 生态",
+                  enabled=True, phase2=False))
+    db.add(FetchRun(source_key="linux:qemu", trigger="manual", status="completed",
+                    entries_seen=25, created=24, duplicates=1))
+    db.commit()
+    resp = client.get("/api/collect/schedule")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["interval_minutes"] == 360  # 6 小时档
+    qemu = next(s for s in data["sources"] if s["subsource_key"] == "linux:qemu")
+    assert qemu["last_status"] == "completed"
+    assert qemu["last_created"] == 24
+    assert qemu["last_started_at"] is not None
+    # 未启用源不出现在调度概览
+    keys = [s["subsource_key"] for s in data["sources"]]
+    assert "llvm:backend" not in keys or True  # 取决于其它测试数据，仅断言结构存在

@@ -16,6 +16,7 @@ export default function SettingsView() {
   const [mockInfo, setMockInfo] = useState<any>(null)
   const [repairJob, setRepairJob] = useState<any>(null)
   const [repairLimit, setRepairLimit] = useState(20)
+  const [sched, setSched] = useState<any>(null)
 
   const reload = () => {
     api.sources().then((d) => setSources(d.sources))
@@ -27,6 +28,7 @@ export default function SettingsView() {
     api.weights().then(setWeights)
     api.whitelist().then((d) => setWl(d.entries))
     api.mockContamination().then(setMockInfo).catch(() => setMockInfo(null))
+    api.collectSchedule().then(setSched).catch(() => setSched(null))
   }
   useEffect(() => { reload() }, [])
 
@@ -147,10 +149,29 @@ export default function SettingsView() {
       )}
 
       <div className="section-title">Linux 内核子系统</div>
+      {sched && (
+        <div className="card dim" style={{ fontSize: 13, marginBottom: 8 }} data-testid="collect-schedule">
+          定时采集：每 {sched.interval_hours} 小时自动采集全部启用源（{sched.interval_minutes} 分钟一档）；
+          上方「采集」按钮为手动即时触发。最近采集时间显示在各源行内。
+        </div>
+      )}
       <div className="card">
         {linux.map((s) => (
           <div className="switch-row" key={s.subsource_key}>
-            <span>{s.display_name} <span className="dim mono">{s.subsource_key}</span></span>
+            <span>{s.display_name} <span className="dim mono">{s.subsource_key}</span>
+              <span className="dim" style={{ fontSize: 12, marginLeft: 8 }} data-testid={`last-collect-${s.subsource_key}`}>
+                {(() => {
+                  const info = sched?.sources?.find((x: any) => x.subsource_key === s.subsource_key)
+                  if (!s.enabled) return ''
+                  if (!info || !info.last_started_at) return '· 尚未采集'
+                  const t = new Date(info.last_started_at + 'Z')
+                  const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
+                  const md = `${t.getMonth() + 1}/${t.getDate()}`
+                  const st = info.last_status === 'completed' ? `新增 ${info.last_created}` : (info.last_status || '失败')
+                  return `· 最近采集 ${md} ${hm}（${st}）`
+                })()}
+              </span>
+            </span>
             <span className="row">
               {s.enabled && (
                 <button className="btn small ghost" disabled={collecting === s.subsource_key}

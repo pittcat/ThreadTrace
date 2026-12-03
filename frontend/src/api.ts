@@ -38,6 +38,7 @@ export const api = {
   story: (id: number) => req<any>(`/stories/${id}`),
   retryStory: (id: number) => req<{ status: string; fail_reason: string }>(`/stories/${id}/retry`, { method: 'POST' }),
   collect: (key: string) => req<Record<string, any>>(`/collect/${key}`, { method: 'POST' }),
+  collectSchedule: () => req<{ interval_minutes: number; interval_hours: number; sources: { subsource_key: string; display_name: string; last_started_at: string | null; last_status: string | null; last_created: number | null; last_error: string | null }[] }>('/collect/schedule'),
   collectAll: () => post('/collect'),
   analyzeThread: (id: number) => req<{ status: string; fail_reason: string }>(`/threads/${id}/analyze`, { method: 'POST' }),
   mockContamination: () => req<any>('/analysis/mock-contamination'),
