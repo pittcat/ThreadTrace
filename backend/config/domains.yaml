@@ -12,6 +12,18 @@ linux:
   zephyr: [zephyr, mcumgr, mpu, "memory partition", devicetree, "dynamic loading"]
   nuttx: [nuttx, "nuttx-apps", "posix interface", "board support"]
   riscv-eco: ["riscv", "risc-v", csr, pmp, "privileged isa", "unprivileged", "riscv profiles"]
+  # 三期源（2026-12）
+  barebox: [barebox, "boot loader", spl, pbl, "boot source", atf, "barebox-env", fastboot]
+  mtd: [mtd, spi-nor, spinand, "nand flash", ubi, ubifs, ecc, "bad block", eraseblock, "flash erase"]
+  buildroot: [buildroot, defconfig, rootfs, toolchain, "board support", "configs/", "boot/"]
+  arm-kernel: [arm64, arm32, armv7, armv8, cortex-a, "arm soc", devicetree, "device tree", dtb, dts]
+  binutils: [objdump, objcopy, binutils, opcode, disassembler, cgen, bfd, "opcodes"]
+  gdb: [gdb, gdbserver, "remote target", "stack unwind", breakpoint, dwarf, "register scan"]
+  devicetree: [devicetree, "device tree", dt-bindings, dt_schema, "of_", dts, dtsi, bindings]
+bsd:
+  freebsd-arm: [freebsd, arm64, aarch64, raspberry, rpi, u-boot, efi, acpi, xhci, "armv7"]
+tooling:
+  ghidra: [decompiler, ghidra, pcode, "control flow", sleigh, "type recovery", decompile, "pseudo code"]
 llvm:
   riscv-backend: [riscv, risc-v]
   baremetal: [bare-metal, embedded, cortex-m, armv7-m, armv6-m, microcontroller, "small memory"]

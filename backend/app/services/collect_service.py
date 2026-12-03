@@ -40,6 +40,22 @@ SUBSOURCE_MAP = {
     "linux:riscv-eco": ("groupsio", "apps-tools-software", "https://lists.riscv.org"),
     # NuttX 为 Apache PonyMail：stats.lua 索引 + email.lua 正文，真实 RFC 线程头
     "linux:nuttx": ("ponymail", "dev@nuttx.apache.org", "https://lists.apache.org"),
+    # 三期源（2026-12 接入，上游入口均已实测匿名可读）：
+    # pipermail 月度 txt.gz mbox（infradead/buildroot 系）——完整 RFC 线程头
+    "linux:barebox": ("pipermail", "barebox", "https://lists.infradead.org"),
+    "linux:mtd": ("pipermail", "linux-mtd", "https://lists.infradead.org"),
+    "linux:buildroot": ("pipermail", "buildroot", "https://lists.buildroot.org"),
+    "linux:arm-kernel": ("pipermail", "linux-arm-kernel", "https://lists.infradead.org"),
+    # sourceware public-inbox（与 lore 同构适配器直复用）+ lore devicetree
+    "linux:binutils": ("public_inbox", "binutils", "https://inbox.sourceware.org"),
+    "linux:gdb": ("public_inbox", "gdb-patches", "https://inbox.sourceware.org"),
+    # devicetree@vger 未镜像于 lore（404 实测）；上游当前公开入口为 devicetree-spec
+    # （Core Devicetree binding discussions——绑定/硬件描述核心列表，200 实测）
+    "linux:devicetree": ("public_inbox", "devicetree-spec", "https://lore.kernel.org"),
+    # FreeBSD 归档（HTML 索引 + .txt 原始邮件，完整线程头）
+    "bsd:freebsd-arm": ("freebsd", "freebsd-arm", "https://lists.freebsd.org"),
+    # Ghidra 反编译器 GitHub Issues（匿名 API，合成 References 链）
+    "tooling:ghidra": ("ghidra", "decompiler", "https://api.github.com"),
 }
 
 
@@ -63,6 +79,18 @@ def default_collector_factory(adapter: str, target: str, base: str):
         from app.collectors.ponymail import PonyMailCollector
         return PonyMailCollector(list_spec=target, base=base,
                                  rate_limiter=shared_limiter())
+    if adapter == "pipermail":
+        from app.collectors.pipermail import PipermailCollector
+        return PipermailCollector(list_name=target, base=base,
+                                  rate_limiter=shared_limiter())
+    if adapter == "freebsd":
+        from app.collectors.freebsd import FreeBsdCollector
+        return FreeBsdCollector(list_name=target, base=base,
+                                rate_limiter=shared_limiter())
+    if adapter == "ghidra":
+        from app.collectors.ghidra import GhidraIssuesCollector
+        return GhidraIssuesCollector(list_name=target, base=base,
+                                     rate_limiter=shared_limiter())
     raise ValueError(f"unknown adapter {adapter}")
 
 
@@ -96,6 +124,12 @@ def collect_source(db: Session, subsource_key: str,
                 topic_id = entry.get("topic_id")
                 if topic_id:
                     raws.extend(collector.fetch_topic(topic_id))
+                continue
+            if adapter == "ghidra":
+                # issue+comments 一次展开（评论拉取共享周期配额）
+                num = entry.get("issue_number")
+                if num:
+                    raws.extend(collector.fetch_thread(num, comment_budget=[0]))
                 continue
             mid = entry.get("message_id")
             if not mid:

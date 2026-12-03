@@ -92,7 +92,7 @@ class PublicInboxCollector:
             logger.warning("raw fetch failed %s: %s", message_id, exc.response.status_code)
             return None
         msg = message_from_string(resp.text)
-        refs = (msg.get("References") or "").split()
+        refs = [r.strip("<>") for r in (msg.get("References") or "").split()]
         try:
             sent_at = parsedate_to_datetime(msg.get("Date", ""))
             if sent_at.tzinfo is None:

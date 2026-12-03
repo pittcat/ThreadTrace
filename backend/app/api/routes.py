@@ -37,6 +37,16 @@ DEFAULT_SOURCES = [
     ("linux", "linux:zephyr", "Zephyr RTOS", False),
     ("linux", "linux:nuttx", "NuttX", False),
     ("linux", "linux:riscv-eco", "RISC-V 生态", False),
+    # 三期源（2026-12，用户指定方向：启动/闪存/反汇编/反编译 + ARM/DT 内核列表）
+    ("linux", "linux:barebox", "barebox 引导加载器", False),
+    ("linux", "linux:mtd", "MTD 闪存子系统", False),
+    ("linux", "linux:buildroot", "Buildroot 镜像构建", False),
+    ("linux", "linux:arm-kernel", "ARM SoC/板级移植", False),
+    ("linux", "linux:binutils", "GNU Binutils 反汇编", False),
+    ("linux", "linux:gdb", "GDB 嵌入式调试器", False),
+    ("linux", "linux:devicetree", "Devicetree 硬件描述", False),
+    ("bsd", "bsd:freebsd-arm", "FreeBSD ARM 移植", False),
+    ("tooling", "tooling:ghidra", "Ghidra 反编译器", False),
 ]
 
 DEFAULT_ENABLED = {"linux:bpf", "linux:riscv", "linux:mm", "linux:sched", "linux:baremetal"}
