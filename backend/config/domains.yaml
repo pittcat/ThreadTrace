@@ -7,6 +7,11 @@ linux:
   sched: [sched, scheduler, cfs, eevdf, rt_mutex, lockdep, preempt, "real-time", realtime]
   baremetal: [bare-metal, baremetal, nommu, cortex-m, microcontroller, mcu, embedded, "small memory", iot]
   linker: [linker, lld, "ld ", elf, relocation, boot time]
+  qemu: [qemu, tcg, xen, "machine type", "virt board", "board model"]
+  uboot: [u-boot, uboot, bootloader, dfu, "fit image", "verified boot", "firmware update"]
+  zephyr: [zephyr, mcumgr, mpu, "memory partition", devicetree, "dynamic loading"]
+  nuttx: [nuttx, "nuttx-apps", "posix interface", "board support"]
+  riscv-eco: ["riscv", "risc-v", csr, pmp, "privileged isa", "unprivileged", "riscv profiles"]
 llvm:
   riscv-backend: [riscv, risc-v]
   baremetal: [bare-metal, embedded, cortex-m, armv7-m, armv6-m, microcontroller, "small memory"]

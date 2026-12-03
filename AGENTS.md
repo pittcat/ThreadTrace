@@ -1,7 +1,7 @@
 # ThreadTrace 项目操作备忘
 
 ## 验证命令
-- 后端测试：`cd backend && TT_DISABLE_SCHEDULER=1 ./.venv/bin/python -m pytest tests -q`（52 项）
+- 后端测试：`cd backend && TT_DISABLE_SCHEDULER=1 ./.venv/bin/python -m pytest tests -q`
 - 前端编译：`cd frontend && node_modules/.bin/tsc --noEmit`（不要 npx tsc——会拉错包）
 - 前端构建：`cd frontend && node_modules/.bin/vite build`
 - CQ 评估：`backend/.venv/bin/python scripts/cq_eval.py --db <db路径>`
@@ -25,3 +25,14 @@
 - 跨版本系列：互链线程共享信号池与最大版本数（CQ-06 实测修正）
 - 替身纪律：回放替身未命中 URL/prompt 必须显式失败（防假绿）
 - 维护者身份只信 config/maintainers.yaml，不信模型猜测（AR-08）
+- MiniMax/M3.x Anthropic 兼容端点的 effort 契约：请求体 `thinking={"type":"adaptive"}` + `output_config.effort`；不要发送 `x-effort` 头或依赖 `budget_tokens`
+
+## 二期源已接入（2026-12-03）
+- qemu/uboot → lore.kernel.org public-inbox（复用既有适配器）
+- zephyr/riscv-eco → groups.io RSS（新 GroupsIoCollector）：窗口仅 20 条无线程头，
+  线程化靠批次内主题链 + resolve_thread 无头回复回落（90 天窗）；日历噪音 `^Event:` 已过滤
+- nuttx → Apache PonyMail（新 PonyMailCollector）：stats.lua 索引（body 截断 203 字符）
+  + email.lua 正文，真实 RFC 线程头
+- riscv-eco 入口偏差：需求指定的 sw-dev@groups.riscv.org 已迁 Google Groups（无机器可读
+  feed），实取 apps-tools-software HC（低频，月级消息，7 天窗口常为 0 属正常）
+- 端口：后端 8620 / 前端 5180（避开 market_signal_hub 占用的 8600/5173）

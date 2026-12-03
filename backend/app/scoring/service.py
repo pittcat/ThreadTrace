@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WEIGHTS = {
     "interest_tags": {"ebpf": 8, "riscv": 9, "mm": 6, "sched": 5, "baremetal": 9,
-                      "linker": 4, "riscv-backend": 8, "clang-frontend": 3, "codegen": 4},
+                      "linker": 4, "riscv-backend": 8, "clang-frontend": 3, "codegen": 4,
+                      "qemu": 8, "uboot": 8, "zephyr": 9, "nuttx": 9, "riscv-eco": 9},
     "noise_threshold": 0.5,
     "min_base_score": 0.5,
     "output_detail": "standard",   # light|standard（I-05：日报唯一生效的输出偏好）

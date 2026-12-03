@@ -29,16 +29,18 @@ SUBSOURCE_MAP = {
     "llvm:project": ("discourse", "5", "https://discourse.llvm.org"),
     "llvm:clang-frontend": ("discourse", "6", "https://discourse.llvm.org"),
     "llvm:backend": ("discourse", "search:lld OR linker OR codegen", "https://discourse.llvm.org"),
+    # 二期源（2026-12 接入，上游入口已实测确认）：
+    # QEMU  wiki 确认 qemu-devel 归档于 lore public-inbox；U-Boot 同站镜像 lists.denx.de
+    "linux:qemu": ("public_inbox", "qemu-devel", "https://lore.kernel.org"),
+    "linux:uboot": ("public_inbox", "u-boot", "https://lore.kernel.org"),
+    # Zephyr/RISC-V 生态为 groups.io 托管：RSS 窗口 20 条，无线程头（降级线程化）
+    "linux:zephyr": ("groupsio", "devel", "https://lists.zephyrproject.org"),
+    # RISC-V 需求指定的 sw-dev@groups.riscv.org 已迁移 Google Groups（无机器可读 feed），
+    # 取上游当前公开入口 apps-tools-software HC（软件生态协调组，groups.io 公开归档）
+    "linux:riscv-eco": ("groupsio", "apps-tools-software", "https://lists.riscv.org"),
+    # NuttX 为 Apache PonyMail：stats.lua 索引 + email.lua 正文，真实 RFC 线程头
+    "linux:nuttx": ("ponymail", "dev@nuttx.apache.org", "https://lists.apache.org"),
 }
-
-# 二期源元信息登记（I-07）：只登记不实现适配器，UI 禁用态
-PHASE2_SOURCES = [
-    ("linux", "linux:qemu", "QEMU 生态（二期）"),
-    ("linux", "linux:uboot", "U-Boot（二期）"),
-    ("linux", "linux:zephyr", "Zephyr RTOS（二期）"),
-    ("linux", "linux:nuttx", "NuttX（二期）"),
-    ("linux", "linux:riscv-eco", "RISC-V 生态（二期）"),
-]
 
 
 def default_collector_factory(adapter: str, target: str, base: str):
@@ -53,6 +55,14 @@ def default_collector_factory(adapter: str, target: str, base: str):
                                       rate_limiter=shared_limiter())
         return DiscourseCollector(category_id=int(target), base=base,
                                   rate_limiter=shared_limiter())
+    if adapter == "groupsio":
+        from app.collectors.groupsio import GroupsIoCollector
+        return GroupsIoCollector(group=target, base=base,
+                                 rate_limiter=shared_limiter())
+    if adapter == "ponymail":
+        from app.collectors.ponymail import PonyMailCollector
+        return PonyMailCollector(list_spec=target, base=base,
+                                 rate_limiter=shared_limiter())
     raise ValueError(f"unknown adapter {adapter}")
 
 

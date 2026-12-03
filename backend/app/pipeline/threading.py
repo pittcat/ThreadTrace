@@ -46,6 +46,18 @@ def resolve_thread(db: Session, msg: RawMessage) -> Thread:
             )
             if in_thread:
                 return _attach(db, thread=t, msg=msg)
+    # 无头回复回落（二期 groups.io RSS 源无 References/In-Reply-To 头）：
+    # 主题形如回复且无任何引用链时并入同主题最近活跃线程（90 天窗口）。
+    # 有头邮件永不进入此分支——AR-01 防线不受影响；无线程头源的信息上限
+    # 就是主题，误并风险是降级采集的固有代价（线程爆炸比误并更糟）。
+    if candidates and not msg.in_reply_to and not refs \
+            and msg.subject_raw.strip().lower().startswith("re:"):
+        best = max(candidates,
+                   key=lambda t: (t.last_activity_at or t.started_at))  # type: ignore[arg-type]
+        activity = (best.last_activity_at or best.started_at)
+        age = msg.sent_at - activity.replace(tzinfo=msg.sent_at.tzinfo)
+        if age.days <= 90:
+            return _attach(db, best, msg)
     # 新线程
     thread = Thread(
         community=msg.community,
@@ -176,22 +188,35 @@ def compute_series_links(db: Session) -> int:
 
 
 def mark_incomplete_series(db: Session) -> int:
-    """缺 cover letter 检测（AR-03）：多补丁系列无 x=0 封面 → incomplete_series。
+    """缺封检测（AR-03）：x/y 系列缺 cover（0）或任一编号 → incomplete_series。
 
-    按 (thread, base, version) 分组检查。返回新标记线程数。
+    系列归属不能按 subject_base 分组：cover 常是总标题，单补丁是各自子标题
+    （例如 "Add support for X" vs "dt-bindings: ..."），按标题拆组会把完整
+    系列误报为缺 cover。这里按 (thread, version, patch_total) 重算完整编号
+    集合，并在补齐后清除旧标记。返回新标记线程数。
     """
     series_rows = db.scalars(select(PatchSeries)).all()
     groups: dict[tuple, list[PatchSeries]] = {}
     for s in series_rows:
-        groups.setdefault((s.thread_id, s.subject_base, s.version), []).append(s)
-    marked = 0
-    for (thread_id, _base, _ver), rows in groups.items():
-        totals = {r.patch_total for r in rows if r.patch_total}
+        groups.setdefault((s.thread_id, s.version, s.patch_total), []).append(s)
+
+    incomplete_by_thread: dict[int, bool] = {}
+    for (thread_id, _ver, total), rows in groups.items():
+        incomplete_by_thread.setdefault(thread_id, False)
+        if not total:
+            continue  # 无 x/y 序号的单补丁无法推断系列完整性
         indexes = {r.patch_index for r in rows}
-        incomplete = bool(totals) and 0 not in indexes
+        missing = set(range(total + 1)) - indexes
+        if missing:
+            incomplete_by_thread[thread_id] = True
+
+    marked = 0
+    for thread_id, incomplete in incomplete_by_thread.items():
         thread = db.get(Thread, thread_id)
-        if thread and incomplete and not thread.incomplete_series:
-            thread.incomplete_series = True
+        if not thread or thread.incomplete_series == incomplete:
+            continue
+        thread.incomplete_series = incomplete
+        if incomplete:
             marked += 1
     db.flush()
     return marked

@@ -31,12 +31,12 @@ DEFAULT_SOURCES = [
     ("llvm", "llvm:project", "LLVM Project（llvm-dev 对应）", False),
     ("llvm", "llvm:clang-frontend", "Clang Frontend（clang-dev 对应）", False),
     ("llvm", "llvm:backend", "Codegen/后端 + lld 关键词", False),
-    # 二期源元信息登记（I-07）：只登记禁用态，不实现适配器
-    ("linux", "linux:qemu", "QEMU 生态（二期）", True),
-    ("linux", "linux:uboot", "U-Boot（二期）", True),
-    ("linux", "linux:zephyr", "Zephyr RTOS（二期）", True),
-    ("linux", "linux:nuttx", "NuttX（二期）", True),
-    ("linux", "linux:riscv-eco", "RISC-V 生态（二期）", True),
+    # 二期源（2026-12 接入实现，上游入口实测确认，见 collect_service.SUBSOURCE_MAP）
+    ("linux", "linux:qemu", "QEMU 生态", False),
+    ("linux", "linux:uboot", "U-Boot", False),
+    ("linux", "linux:zephyr", "Zephyr RTOS", False),
+    ("linux", "linux:nuttx", "NuttX", False),
+    ("linux", "linux:riscv-eco", "RISC-V 生态", False),
 ]
 
 DEFAULT_ENABLED = {"linux:bpf", "linux:riscv", "linux:mm", "linux:sched", "linux:baremetal"}
@@ -44,9 +44,15 @@ DEFAULT_ENABLED = {"linux:bpf", "linux:riscv", "linux:mm", "linux:sched", "linux
 
 def ensure_default_sources(db: Session) -> None:
     for community, key, name, phase2 in DEFAULT_SOURCES:
-        if not db.scalar(select(Source).where(Source.subsource_key == key)):
+        row = db.scalar(select(Source).where(Source.subsource_key == key))
+        if not row:
             db.add(Source(community=community, subsource_key=key, display_name=name,
                           enabled=(not phase2) and key in DEFAULT_ENABLED, phase2=phase2))
+        elif row.display_name != name or row.phase2 != phase2:
+            # 登记表元信息随代码演进（如二期源转正）：同步名称与 phase 标记，
+            # 不动用户已设置的 enabled 状态
+            row.display_name = name
+            row.phase2 = phase2
     db.commit()
 
 
