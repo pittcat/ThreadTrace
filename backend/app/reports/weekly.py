@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.analysis.provenance import story_reportable
 from app.db.models import (NoiseEntry, Pin, RawMessage, Report, Story, Term,
                            Thread)
 from app.reports.daily import build_story_item
@@ -88,9 +89,16 @@ def generate_weekly(db: Session, week_key: str) -> dict:
         cross_notes.append("本周两社区热点方向未出现明显交叉")
 
     # ---------- 2. 重点技术故事 ----------
+    mock_excluded_count = sum(
+        1 for t in active
+        if t.id in stories_by_thread
+        and stories_by_thread[t.id].status == "completed"
+        and not story_reportable(db, stories_by_thread[t.id])
+    )
     completed = [(t, stories_by_thread[t.id]) for t in active
                  if t.id in stories_by_thread
                  and stories_by_thread[t.id].status == "completed"
+                 and story_reportable(db, stories_by_thread[t.id])
                  and t.id not in noise_ids]
     items = [build_story_item(db, s, t, weights, "standard") for t, s in completed]
     items.sort(key=lambda x: x["sort_score"], reverse=True)
@@ -163,6 +171,8 @@ def generate_weekly(db: Session, week_key: str) -> dict:
             continue
         story = stories_by_thread.get(t.id) or db.scalar(
             select(Story).where(Story.thread_id == t.id))
+        if story and not story_reportable(db, story):
+            story = None  # 钉住条目保留，但 mock 分析字段不作为正式内容使用
         lifecycle = json.loads(story.lifecycle_json or "[]") if story else []
         tracking.append({
             "thread_id": t.id,
@@ -189,6 +199,7 @@ def generate_weekly(db: Session, week_key: str) -> dict:
             "cross_notes": cross_notes,
         },
         "deep_stories": deep_stories,
+        "mock_excluded_count": mock_excluded_count,
         "terms": {"new": new_terms, "updated": updated_terms},
         "trend_analysis": trend_analysis,
         "tracking_pool": tracking,

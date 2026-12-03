@@ -8,12 +8,16 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.analysis.provenance import (mock_mode_enabled, story_analysis_source,
+                                     story_needs_real_reanalysis,
+                                     story_reportable)
 from app.core.config import resolve_credentials
 from app.core.crypto import encrypt, scrub
 from app.db.base import get_db
 from app.db.models import (AnalysisAttempt, AppSetting, FetchRun, ModelCredential,
                            NoiseEntry, Pin, RawMessage, Report, Source, Story,
                            Term, Thread)
+from app.reports.provenance import sanitize_report_content
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -277,13 +281,66 @@ def trigger_analyze(thread_id: int, db: Session = Depends(get_db)):
 
 @router.post("/stories/{story_id}/retry")
 def retry_story(story_id: int, db: Session = Depends(get_db)):
-    """失败重试入口（RP-02/原型 pending-card）。不重复采集，只重跑分析。"""
+    """失败/隔离重试入口（RP-02/原型 pending-card）。不重复采集，只重跑分析。"""
     story = db.get(Story, story_id)
     if not story:
         raise HTTPException(404, "story not found")
     from app.services.analyze_service import analyze_thread_by_id
     story = analyze_thread_by_id(db, story.thread_id)
     return {"story_id": story.id, "status": story.status, "fail_reason": story.fail_reason}
+
+
+# ---------- mock 分析产物隔离与修复 ----------
+@router.get("/analysis/mock-contamination")
+def mock_contamination_status(db: Session = Depends(get_db)):
+    """报告当前库中仍由 mock 客户端派生的 story 数量与样例。"""
+    from app.services.reanalyze_service import mock_derived_stories
+    rows = mock_derived_stories(db)
+    return {
+        "mock_mode": mock_mode_enabled(),
+        "count": len(rows),
+        "completed_count": sum(1 for s in rows if s.status == "completed"),
+        "failed_count": sum(1 for s in rows if s.status == "failed"),
+        "stories": [
+            {"story_id": s.id, "thread_id": s.thread_id, "title": s.title,
+             "status": s.status}
+            for s in rows[:30]
+        ],
+    }
+
+
+class ReanalyzeMockIn(BaseModel):
+    limit: int = 20
+    confirm: bool = False
+
+
+@router.post("/analysis/reanalyze-mock")
+def start_reanalyze_mock(body: ReanalyzeMockIn, db: Session = Depends(get_db)):
+    """显式确认后用当前真实模型批量重跑 mock story。
+
+    confirm 是成本保护：该操作会消耗真实模型 tokens，绝不默认/自动触发。
+    """
+    if not body.confirm:
+        raise HTTPException(400, "explicit confirmation required")
+    if mock_mode_enabled():
+        raise HTTPException(400, "TT_MOCK_LLM=1 active; cannot reanalyze with a real model")
+    creds = resolve_credentials(db)
+    if not creds["api_key"]:
+        raise HTTPException(400, "auth_config")
+    from app.services.reanalyze_service import start_reanalyze_job
+    try:
+        return start_reanalyze_job(limit=body.limit)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/analysis/reanalyze-mock/{job_id}")
+def reanalyze_mock_job(job_id: str):
+    from app.services.reanalyze_service import get_reanalyze_job
+    job = get_reanalyze_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return job
 
 
 @router.get("/threads")
@@ -305,10 +362,14 @@ def list_threads(status: str = "", limit: int = 100, db: Session = Depends(get_d
 # ---------- 阅读面：日报/周报/月报/故事/术语 ----------
 def story_card(db: Session, story: Story) -> dict:
     thread = db.get(Thread, story.thread_id)
+    analysis_source = story_analysis_source(db, story)
     return {
         "story_id": story.id, "thread_id": story.thread_id,
         "title": story.title or (thread.subject_norm if thread else ""),
         "status": story.status, "fail_reason": story.fail_reason,
+        "analysis_source": analysis_source,
+        "mock_derived": analysis_source == "mock",
+        "needs_real_reanalysis": story_needs_real_reanalysis(db, story),
         "trend_class": story.trend_class,
         "lifecycle_stage": story.lifecycle_stage or (thread.lifecycle_stage if thread else ""),
         "embedded_significance": story.embedded_significance[:200],
@@ -325,10 +386,12 @@ def story_card(db: Session, story: Story) -> dict:
 def daily_report(date: str, db: Session = Depends(get_db)):
     report = db.scalar(select(Report).where(Report.kind == "daily", Report.period_key == date))
     if report:
-        return json.loads(report.content_json)
+        return sanitize_report_content(db, json.loads(report.content_json))
     # 无预生成报告时实时组装（M1 切片行为保留；正式路径走 POST generate）
     stories = db.scalars(select(Story).order_by(Story.id.desc()).limit(50)).all()
-    return {"date": date, "stories": [story_card(db, s) for s in stories],
+    reportable = [s for s in stories if story_reportable(db, s)]
+    return {"date": date, "stories": [story_card(db, s) for s in reportable],
+            "mock_excluded_count": len(stories) - len(reportable),
             "generated": "live"}
 
 
@@ -342,7 +405,7 @@ def generate_daily_report(date: str, db: Session = Depends(get_db)):
 def weekly_report(week: str, db: Session = Depends(get_db)):
     report = db.scalar(select(Report).where(Report.kind == "weekly", Report.period_key == week))
     if report:
-        return json.loads(report.content_json)
+        return sanitize_report_content(db, json.loads(report.content_json))
     raise HTTPException(404, f"weekly report {week} not generated yet")
 
 
@@ -356,7 +419,7 @@ def generate_weekly_report(week: str, db: Session = Depends(get_db)):
 def monthly_report(month: str, db: Session = Depends(get_db)):
     report = db.scalar(select(Report).where(Report.kind == "monthly", Report.period_key == month))
     if report:
-        return json.loads(report.content_json)
+        return sanitize_report_content(db, json.loads(report.content_json))
     raise HTTPException(404, f"monthly report {month} not generated yet")
 
 
@@ -405,7 +468,7 @@ def story_detail(story_id: int, db: Session = Depends(get_db)):
             linked.append({"thread_id": lt.id, "subject": lt.subject_norm,
                            "story_id": lt_story.id if lt_story else None,
                            "lifecycle_stage": lt.lifecycle_stage})
-    return {
+    payload = {
         **story_card(db, story),
         "pain_point": story.pain_point, "solution": story.solution,
         "positions": json.loads(story.positions_json or "[]"),
@@ -421,6 +484,17 @@ def story_detail(story_id: int, db: Session = Depends(get_db)):
              "subject": m.subject_raw}
             for m in messages],
     }
+    if story_needs_real_reanalysis(db, story):
+        payload.update({
+            "title": thread.subject_norm if thread else story.title,
+            "pain_point": "",
+            "solution": "",
+            "positions": [],
+            "embedded_significance": "",
+            "lifecycle": [],
+            "quarantine_notice": "mock_derived_hidden_until_real_reanalysis",
+        })
+    return payload
 
 
 # ---------- 术语库（WP-14/REQ-C5） ----------

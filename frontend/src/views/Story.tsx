@@ -38,6 +38,7 @@ export default function StoryView() {
   const lifecycle: any[] = story.lifecycle || []
   const messages: any[] = story.messages || []
   const links: any[] = story.series_links || []
+  const needsRealReanalysis = Boolean(story.needs_real_reanalysis)
 
   return (
     <div>
@@ -59,7 +60,22 @@ export default function StoryView() {
         {story.incomplete_series && <span className="tag status-failed">⚠ 补丁系列不完整（缺封/缺 cover letter）</span>}
       </p>
 
-      {story.status === 'failed' && (
+      {needsRealReanalysis && (
+        <div className="card">
+          <p className="error-text">
+            这条故事是离线 mock 演示产物，不是真实模型分析；生产页面已停止把它当作正式内容展示。
+          </p>
+          <p className="dim" style={{ fontSize: 13 }}>
+            点击下方按钮会用当前配置的真实模型重新分析该线程；成功前不再显示 mock 的痛点/方案/嵌入式意义。
+          </p>
+          <button className="btn small" disabled={busy} onClick={retry}>
+            {busy ? '真实重跑中…' : '用真实模型重新分析'}
+          </button>
+          {msg && <p className="dim">{msg}</p>}
+        </div>
+      )}
+
+      {story.status === 'failed' && !needsRealReanalysis && (
         <div className="card">
           <p className="error-text">分析失败：{story.fail_reason}</p>
           <button className="btn small" disabled={busy} onClick={retry}>{busy ? '重试中…' : '重试分析'}</button>
@@ -67,7 +83,7 @@ export default function StoryView() {
         </div>
       )}
 
-      {story.status === 'completed' && (
+      {story.status === 'completed' && !needsRealReanalysis && (
         <>
           <div className="card">
             <h3>痛点</h3><p>{story.pain_point}</p>
@@ -80,8 +96,10 @@ export default function StoryView() {
               <h3>各方立场</h3>
               {positions.map((p, i) => (
                 <p key={i} style={{ fontSize: 13 }}>
-                  <strong>{p.who || p.role}</strong>：{p.stance || p.position}
-                  {p.message_ref && <span className="dim">（{p.message_ref}）</span>}
+                  <strong>{p.who || p.role || p.camp}</strong>：{p.stance || p.position || p.summary}
+                  {(p.message_ref || p.evidence_ids?.length) && (
+                    <span className="dim">（{p.message_ref || `${p.evidence_ids.length} 条原文证据`}）</span>
+                  )}
                 </p>
               ))}
             </div>

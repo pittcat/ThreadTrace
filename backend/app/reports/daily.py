@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.analysis.provenance import story_reportable
 from app.db.models import (NoiseEntry, Pin, RawMessage, Report, Story, Term,
                            Thread)
 from app.scoring.service import load_weights
@@ -122,6 +123,7 @@ def generate_daily(db: Session, date: str) -> dict:
 
     items = []
     filtered_count = 0
+    mock_excluded_count = 0
     for t in threads:
         story = db.scalar(select(Story).where(Story.thread_id == t.id))
         is_pinned = t.id in pinned_ids
@@ -130,6 +132,9 @@ def generate_daily(db: Session, date: str) -> dict:
             continue  # 降噪过滤（钉住豁免，REQ-D4）
         if story is None:
             continue
+        if not story_reportable(db, story):
+            mock_excluded_count += 1
+            continue  # mock 演示产物不得冒充正式分析（生产模式隔离）
         if story.status != "completed" and not is_pinned and story.status != "failed":
             continue
         items.append(build_story_item(db, story, t, weights, detail))
@@ -176,6 +181,7 @@ def generate_daily(db: Session, date: str) -> dict:
         "source_activity": source_activity,
         "stories": items,
         "filtered_out_count": filtered_count,
+        "mock_excluded_count": mock_excluded_count,
         "new_terms": term_items,
         "noise_entries": noise_items,
         "noise_stats": noise_stats,

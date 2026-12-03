@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.analysis.provenance import story_reportable
 from app.db.models import (NoiseEntry, Pin, PatchSeries, RawMessage, Report,
                            Story, Term, Thread)
 from app.reports.daily import build_story_item
@@ -276,7 +277,14 @@ def generate_monthly(db: Session, month_key: str) -> dict:
     # ---------- 1. 月度数字 ----------
     month_msgs = db.scalars(select(RawMessage).where(
         RawMessage.sent_at >= start, RawMessage.sent_at < end)).all()
-    completed = sum(1 for s in stories_by_thread.values() if s.status == "completed")
+    mock_excluded_count = sum(
+        1 for s in stories_by_thread.values()
+        if s.status == "completed" and not story_reportable(db, s)
+    )
+    completed = sum(
+        1 for s in stories_by_thread.values()
+        if s.status == "completed" and story_reportable(db, s)
+    )
     failed = sum(1 for s in stories_by_thread.values() if s.status == "failed")
     terms = db.scalars(select(Term)).all()
     new_terms_month = [t for t in terms
@@ -286,6 +294,7 @@ def generate_monthly(db: Session, month_key: str) -> dict:
         "messages_collected": len(month_msgs),
         "stories_completed": completed,
         "stories_failed": failed,
+        "stories_mock_excluded": mock_excluded_count,
         "analysis_success_rate": round(completed / max(completed + failed, 1) * 100, 1),
         "noise_filtered": len([t for t in active if t.id in noise_ids]),
         "noise_ratio": round(len([t for t in active if t.id in noise_ids]) / max(len(active), 1) * 100, 1),
@@ -326,6 +335,8 @@ def generate_monthly(db: Session, month_key: str) -> dict:
             continue
         story = stories_by_thread.get(t.id) or db.scalar(
             select(Story).where(Story.thread_id == t.id))
+        if story and not story_reportable(db, story):
+            story = None  # 钉住条目保留，但 mock 分析字段不作为正式内容使用
         seq_entry = next((s for s in migration["sequences"] if s["thread_id"] == t.id), None)
         lifecycle = json.loads(story.lifecycle_json or "[]") if story else []
         msgs = db.scalars(select(RawMessage).where(RawMessage.thread_id == t.id)).all()
@@ -370,7 +381,8 @@ def generate_monthly(db: Session, month_key: str) -> dict:
     items = []
     for t in active:
         story = stories_by_thread.get(t.id)
-        if story and story.status == "completed" and t.id not in noise_ids:
+        if (story and story.status == "completed" and story_reportable(db, story)
+                and t.id not in noise_ids):
             items.append(build_story_item(db, story, t, weights, "standard"))
     items.sort(key=lambda x: x["sort_score"], reverse=True)
     selection = items[:MONTHLY_TOP_N]
@@ -382,6 +394,7 @@ def generate_monthly(db: Session, month_key: str) -> dict:
         "window": {"start": start.isoformat(), "end": end.isoformat(),
                    "semantics": "utc_half_open"},
         "numbers": numbers,
+        "mock_excluded_count": mock_excluded_count,
         "migration_matrix": migration,
         "landing_rhythm": landing_rhythm,
         "tracking_arcs": tracking,

@@ -13,6 +13,9 @@ export default function SettingsView() {
   const [wl, setWl] = useState<string[]>([])
   const [wlInput, setWlInput] = useState('')
   const [collecting, setCollecting] = useState('')
+  const [mockInfo, setMockInfo] = useState<any>(null)
+  const [repairJob, setRepairJob] = useState<any>(null)
+  const [repairLimit, setRepairLimit] = useState(20)
 
   const reload = () => {
     api.sources().then((d) => setSources(d.sources))
@@ -23,8 +26,38 @@ export default function SettingsView() {
     })
     api.weights().then(setWeights)
     api.whitelist().then((d) => setWl(d.entries))
+    api.mockContamination().then(setMockInfo).catch(() => setMockInfo(null))
   }
   useEffect(() => { reload() }, [])
+
+  useEffect(() => {
+    if (!repairJob?.job_id || (repairJob.status !== 'queued' && repairJob.status !== 'running')) return
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await api.reanalyzeJob(repairJob.job_id)
+        setRepairJob(next)
+        if (next.status !== 'queued' && next.status !== 'running') {
+          api.mockContamination().then(setMockInfo).catch(() => undefined)
+        }
+      } catch {
+        setRepairJob(null)
+      }
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [repairJob?.job_id, repairJob?.status])
+
+  const startRepair = async () => {
+    setErr('')
+    const ok = window.confirm(
+      `将使用当前真实模型重跑最多 ${repairLimit} 条 mock 故事。` +
+      '这会消耗模型 tokens，且大批量可能需要较长时间。确认继续？'
+    )
+    if (!ok) return
+    try {
+      setRepairJob(await api.reanalyzeMock(repairLimit))
+      setFeedback('真实重跑任务已启动；完成后当前日报/周报/月报会自动重生成')
+    } catch (e) { setErr(String(e)) }
+  }
 
   const saveKey = async () => {
     setErr(''); setFeedback('')
@@ -83,6 +116,35 @@ export default function SettingsView() {
         {err && <p className="error-text" role="alert">{err}</p>}
         {feedback && <p className="ok-text">{feedback}</p>}
       </div>
+
+      {mockInfo?.count > 0 && (
+        <>
+          <div className="section-title">mock 分析产物清理</div>
+          <div className="card">
+            <p className="dim" style={{ fontSize: 13 }}>
+              检测到 {mockInfo.count} 条故事仍由离线 mock 客户端派生（完成 {mockInfo.completed_count}，
+              失败 {mockInfo.failed_count}）。这些内容已从正式报告隔离；只有用真实模型重跑成功后才会恢复展示。
+            </p>
+            <label htmlFor="repair-limit">本次重跑数量（按最近活跃优先，上限 500）</label>
+            <input id="repair-limit" type="number" min={1} max={500} value={repairLimit}
+                   onChange={(e) => setRepairLimit(Math.max(1, Math.min(500, Number(e.target.value) || 1)))} />
+            <div className="row" style={{ marginTop: 10 }}>
+              <button className="btn small" onClick={startRepair}
+                      disabled={!key?.configured || repairJob?.status === 'queued' || repairJob?.status === 'running'}>
+                {repairJob?.status === 'queued' || repairJob?.status === 'running' ? '真实重跑中…' : '确认并用真实模型重跑'}
+              </button>
+              {!key?.configured && <span className="error-text">先配置真实模型密钥</span>}
+            </div>
+            {repairJob && (
+              <p className="dim" style={{ fontSize: 13, marginTop: 8 }}>
+                任务 {repairJob.status}：{repairJob.completed}/{repairJob.total}，
+                成功 {repairJob.succeeded ?? 0}，失败 {repairJob.failed ?? 0}
+                {repairJob.error ? `；错误：${repairJob.error}` : ''}
+              </p>
+            )}
+          </div>
+        </>
+      )}
 
       <div className="section-title">Linux 内核子系统</div>
       <div className="card">

@@ -14,7 +14,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export interface SourceInfo { subsource_key: string; display_name: string; community: string; enabled: boolean; phase2: boolean }
 export interface KeyStatus { configured: boolean; source: 'ui' | 'env' | 'none'; base_url: string; model: string; key_hint: string }
-export interface StoryCard { story_id: number; thread_id: number; title: string; status: string; fail_reason: string; trend_class: string; lifecycle_stage: string; embedded_significance: string; community: string; message_count: number; relevance_score: number; base_score: number; noise_score: number; pinned: boolean }
+export interface StoryCard { story_id: number; thread_id: number; title: string; status: string; fail_reason: string; trend_class: string; lifecycle_stage: string; embedded_significance: string; community: string; message_count: number; relevance_score: number; base_score: number; noise_score: number; pinned: boolean; analysis_source?: string; mock_derived?: boolean; needs_real_reanalysis?: boolean }
 export interface Term { id: number; term: string; difficulty: string; brief: string; linux_view: string; llvm_view: string; embedded_view: string; occurrence_count: number; status: string }
 export interface Pin { pin_id: number; thread_id: number; note: string; subject: string; title: string; story_id: number | null; lifecycle_stage: string; trend_class: string; message_count: number; last_activity_at: string }
 
@@ -40,6 +40,9 @@ export const api = {
   collect: (key: string) => req<Record<string, any>>(`/collect/${key}`, { method: 'POST' }),
   collectAll: () => post('/collect'),
   analyzeThread: (id: number) => req<{ status: string; fail_reason: string }>(`/threads/${id}/analyze`, { method: 'POST' }),
+  mockContamination: () => req<any>('/analysis/mock-contamination'),
+  reanalyzeMock: (limit: number) => post('/analysis/reanalyze-mock', { limit, confirm: true }),
+  reanalyzeJob: (jobId: string) => req<any>(`/analysis/reanalyze-mock/${jobId}`),
   terms: () => req<{ terms: Term[] }>('/terms'),
   reviewTerm: (id: number, patch: Record<string, string>) => post(`/terms/${id}/review`, patch),
   expandTerm: (id: number) => post(`/terms/${id}/expand`),
