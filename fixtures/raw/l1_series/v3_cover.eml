@@ -1,0 +1,13 @@
+From: dev@example.com
+To: riscv@lists.infradead.org
+Subject: [PATCH v3 0/2] riscv: vector crypto accel
+Message-ID: <l1-v3-cover@example.com>
+Date: Mon, 13 Nov 2025 09:00:00 +0000
+In-Reply-To: 
+References: 
+Content-Type: text/plain; charset=utf-8
+
+Cover letter v3 for vector crypto acceleration on riscv.
+
+Changelog v3:
+- addressed review feedback

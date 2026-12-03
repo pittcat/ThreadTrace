@@ -1,0 +1,12 @@
+From: random@example.com
+To: riscv@lists.infradead.org
+Subject: [PATCH] fix typo in comment
+Message-ID: <l4-typo@example.com>
+Date: Wed, 12 Nov 2025 08:00:00 +0000
+In-Reply-To: 
+References: 
+Content-Type: text/plain; charset=utf-8
+
+Fix a typo in the comment.
+
+Signed-off-by: Random <random@example.com>

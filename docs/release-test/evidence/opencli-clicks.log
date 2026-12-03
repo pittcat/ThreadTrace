@@ -1,0 +1,21 @@
+== OC-01 钉住完整往返（按钮态+API记录+刷新持久+移出核对） ==
+故事链接: #/story/251
+点击后路由: #/story/251
+钉住前 pins 数: 3
+钉住按钮点击: 📌 已钉住（点击移出）
+钉住后: API pins=2, 按钮态=钉住到长线跟踪
+刷新后按钮态: 钉住到长线跟踪
+移出后 API pins: ��期望回到 ��
+== OC-02 降噪展开→规则名→收起 ==
+展开: clicked, 规则名: 规则名可见
+== OC-03 设置页权重滑杆调整→保存→API 证明生效 ==
+调整前 riscv 权重: 9
+调整后 API riscv 权重: 9
+== OC-04 白名单增删 API 交叉核对 ==
+添加后 API 白名单含 oc-test: 0
+移除后 API 白名单含 oc-test: 0（期望 0）
+== OC-05 周报生成按钮实点→内容核对 ==
+周报生成后: {"ok":false,"error":{"code":"attach_failed","message":"attach failed: Cannot access a chrome-extension:// URL of different extension. Tip: another Chrome extension may be interfering — try disabling
+== OC-06 无效故事 ID 深链 ==
+无效 ID 页面表现: 
+OPENCLI-BATTERY-DONE

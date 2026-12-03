@@ -1,0 +1,15 @@
+From: daniel@iogearbox.net
+To: riscv@lists.infradead.org
+Subject: Re: [PATCH v1 1/2] riscv: add vector crypto instructions
+Message-ID: <l1-rev1@iogearbox.net>
+Date: Tue, 11 Nov 2025 10:00:00 +0000
+In-Reply-To: <l1-v1-p1@example.com>
+References: <l1-v1-cover@example.com> <l1-v1-p1@example.com>
+Content-Type: text/plain; charset=utf-8
+
+Thanks for working on this. A few concerns:
+
+1. The ISA detection logic is racy
+2. Missing fallback for Zvkned-less hardware
+
+Please respin.

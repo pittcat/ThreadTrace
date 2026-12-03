@@ -1,0 +1,15 @@
+# 领域标签词表（§2.5 源插件私有配置边界）——命中驱动 domain_tags 与嵌入式相关性
+# 修改此文件 = 只改配置不改 pipeline 代码（REQ-E6 证据面之一）
+linux:
+  ebpf: [ebpf, bpf, verifier, xdp, "bpftrace", "bpf jit"]
+  riscv: [riscv, risc-v]
+  mm: ["mm/", memory management, page cache, swap, slab, kmalloc, vmalloc, memory footprint, "mm:", mmap]
+  sched: [sched, scheduler, cfs, eevdf, rt_mutex, lockdep, preempt, "real-time", realtime]
+  baremetal: [bare-metal, baremetal, nommu, cortex-m, microcontroller, mcu, embedded, "small memory", iot]
+  linker: [linker, lld, "ld ", elf, relocation, boot time]
+llvm:
+  riscv-backend: [riscv, risc-v]
+  baremetal: [bare-metal, embedded, cortex-m, armv7-m, armv6-m, microcontroller, "small memory"]
+  linker: [lld, linker, elf, relocation, "linker script"]
+  clang-frontend: [clang, frontend, ast, sema, parser, "-w", diagnostic]
+  codegen: [codegen, instruction selection, isel, globalisel, backend, register allocation]

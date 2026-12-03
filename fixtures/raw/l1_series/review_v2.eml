@@ -1,0 +1,10 @@
+From: daniel@iogearbox.net
+To: riscv@lists.infradead.org
+Subject: Re: [PATCH v2 1/2] riscv: add vector crypto instructions
+Message-ID: <l1-rev2@iogearbox.net>
+Date: Thu, 13 Nov 2025 10:00:00 +0000
+In-Reply-To: <l1-v2-p1@example.com>
+References: <l1-v2-cover@example.com> <l1-v2-p1@example.com>
+Content-Type: text/plain; charset=utf-8
+
+Better, but the fallback path still needs work. One more round.

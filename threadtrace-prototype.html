@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ThreadTrace · 上游底层社区情报</title>
+<style>
+/* ============ 设计令牌 ============ */
+:root{
+  --bg:#EDF0EA;
+  --surface:#F7F8F3;
+  --surface-2:#E2E7DD;
+  --ink:#1F2823;
+  --ink-2:#57655C;
+  --ink-3:#7d8a80;
+  --line:#C9D2C4;
+  --line-strong:#a9b5a2;
+  --accent:#0E5F57;
+  --accent-soft:#d8e6e0;
+  --accent-ink:#0a4a44;
+  --rust:#B0501F;
+  --rust-soft:#f0ded2;
+  --ok:#2E7D4F;
+  --ok-soft:#d9ead9;
+  --warn:#96660A;
+  --warn-soft:#f0e5c8;
+  --crit:#B3362B;
+  --crit-soft:#f2d9d4;
+  --shadow:0 1px 2px rgba(31,40,35,.07),0 4px 14px rgba(31,40,35,.05);
+  --font-sans:ui-sans-serif,system-ui,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --radius:6px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#141916;
+    --surface:#1C221E;
+    --surface-2:#262D27;
+    --ink:#E3E9E1;
+    --ink-2:#9DACA1;
+    --ink-3:#6f7f73;
+    --line:#333C35;
+    --line-strong:#4a554c;
+    --accent:#5BBDAB;
+    --accent-soft:#1e3a34;
+    --accent-ink:#8fd6c8;
+    --rust:#E0854F;
+    --rust-soft:#3d2a1d;
+    --ok:#63BE88;
+    --ok-soft:#1e3527;
+    --warn:#D9A63F;
+    --warn-soft:#3a3018;
+    --crit:#E06C5C;
+    --crit-soft:#3d221e;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25);
+  }
+}
+:root[data-theme="light"]{
+  --bg:#EDF0EA; --surface:#F7F8F3; --surface-2:#E2E7DD; --ink:#1F2823; --ink-2:#57655C; --ink-3:#7d8a80;
+  --line:#C9D2C4; --line-strong:#a9b5a2; --accent:#0E5F57; --accent-soft:#d8e6e0; --accent-ink:#0a4a44;
+  --rust:#B0501F; --rust-soft:#f0ded2; --ok:#2E7D4F; --ok-soft:#d9ead9; --warn:#96660A; --warn-soft:#f0e5c8;
+  --crit:#B3362B; --crit-soft:#f2d9d4;
+  --shadow:0 1px 2px rgba(31,40,35,.07),0 4px 14px rgba(31,40,35,.05);
+}
+:root[data-theme="dark"]{
+  --bg:#141916; --surface:#1C221E; --surface-2:#262D27; --ink:#E3E9E1; --ink-2:#9DACA1; --ink-3:#6f7f73;
+  --line:#333C35; --line-strong:#4a554c; --accent:#5BBDAB; --accent-soft:#1e3a34; --accent-ink:#8fd6c8;
+  --rust:#E0854F; --rust-soft:#3d2a1d; --ok:#63BE88; --ok-soft:#1e3527; --warn:#D9A63F; --warn-soft:#3a3018;
+  --crit:#E06C5C; --crit-soft:#3d221e;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25);
+}
+
+/* ============ 基础 ============ */
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--font-sans);font-size:15px;line-height:1.65;
+  overflow-x:hidden;
+}
+h1,h2,h3,h4{line-height:1.3;text-wrap:balance;margin:0}
+p{margin:0}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+button{font-family:inherit;cursor:pointer}
+input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+::placeholder{color:var(--ink-3)}
+.mono{font-family:var(--font-mono)}
+.num{font-variant-numeric:tabular-nums}
+.skip-link{position:absolute;left:-9999px;top:0;background:var(--accent);color:#fff;padding:8px 14px;z-index:100;border-radius:0 0 6px 0}
+.skip-link:focus{left:0;color:#fff}
+
+/* ============ 应用骨架 ============ */
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.rail{
+  border-right:1px solid var(--line);background:var(--surface);
+  padding:20px 0;display:flex;flex-direction:column;gap:2px;
+  position:sticky;top:0;height:100vh;overflow-y:auto;
+}
+.brand{padding:0 20px 16px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.brand-name{font-family:var(--font-mono);font-weight:700;font-size:17px;letter-spacing:-.02em}
+.brand-name em{font-style:normal;color:var(--rust)}
+.brand-sub{font-size:11.5px;color:var(--ink-2);margin-top:3px;letter-spacing:.02em}
+.nav-label{padding:10px 20px 4px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:600}
+.nav-link{
+  display:flex;align-items:center;gap:9px;padding:8px 20px;font-size:14px;color:var(--ink-2);
+  border-left:3px solid transparent;text-decoration:none;
+}
+.nav-link:hover{background:var(--surface-2);text-decoration:none;color:var(--ink)}
+.nav-link[aria-current="page"]{border-left-color:var(--accent);color:var(--ink);background:var(--accent-soft);font-weight:600}
+.nav-link .glyph{font-family:var(--font-mono);font-size:13px;width:18px;text-align:center;opacity:.75}
+.rail-foot{margin-top:auto;padding:14px 20px 4px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+.key-pill{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ink-2)}
+.key-pill .dot{width:8px;height:8px;border-radius:50%;background:var(--crit);flex:none}
+.key-pill.ok .dot{background:var(--ok)}
+.theme-btn{
+  display:flex;align-items:center;gap:8px;background:none;border:1px solid var(--line);
+  border-radius:99px;padding:5px 12px;font-size:12.5px;color:var(--ink-2);width:fit-content;
+}
+.theme-btn:hover{border-color:var(--line-strong);color:var(--ink)}
+
+.main{min-width:0;padding:26px 34px 90px}
+@media (min-width:1100px){.main{padding-left:44px;padding-right:44px}}
+.view{max-width:960px}
+.view-wide{max-width:1080px}
+
+/* ============ 通用组件 ============ */
+.page-head{margin-bottom:22px}
+.page-eyebrow{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--rust);font-weight:600;margin-bottom:6px}
+.page-title{font-size:25px;font-weight:750;letter-spacing:-.02em}
+.page-desc{color:var(--ink-2);margin-top:6px;max-width:62ch}
+.chip{
+  display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;
+  padding:2px 9px;border-radius:99px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink-2);white-space:nowrap;
+}
+.chip.src-linux{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-soft)}
+.chip.src-llvm{border-color:#7a5ca8;color:#6a4f96;background:#e7e0f2}
+:root[data-theme="dark"] .chip.src-llvm{color:#b9a3e3;background:#2a2338;border-color:#5a4a80}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .chip.src-llvm{color:#b9a3e3;background:#2a2338;border-color:#5a4a80}
+}
+.chip.stage{font-family:var(--font-mono);font-size:11px}
+.trend{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:650;padding:2px 9px;border-radius:3px;white-space:nowrap}
+.trend.landing{background:var(--ok-soft);color:var(--ok)}
+.trend.explore{background:var(--accent-soft);color:var(--accent-ink)}
+.trend.noisy{background:var(--warn-soft);color:var(--warn)}
+.scorebar{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink-2)}
+.scorebar .track{width:64px;height:5px;border-radius:3px;background:var(--surface-2);overflow:hidden;flex:none}
+.scorebar .fill{height:100%;border-radius:3px;background:var(--accent)}
+.scorebar.emb .fill{background:var(--rust)}
+.scorebar .val{font-family:var(--font-mono);font-weight:700;font-size:12px;color:var(--ink);min-width:20px}
+.btn{
+  display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-strong);
+  background:var(--surface);color:var(--ink);font-size:13.5px;font-weight:600;
+  padding:8px 16px;border-radius:var(--radius);box-shadow:var(--shadow);
+}
+.btn:hover{border-color:var(--ink-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme="dark"] .btn.primary{color:#0d1512}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.primary{color:#0d1512}}
+.btn.primary:hover{background:var(--accent-ink);border-color:var(--accent-ink)}
+.btn.ghost{box-shadow:none;border-color:var(--line)}
+.btn.small{padding:4px 11px;font-size:12.5px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.btn .spin{width:13px;height:13px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:rot .7s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.term-chip{
+  font-family:var(--font-mono);font-size:12px;color:var(--accent-ink);background:var(--accent-soft);
+  border:1px solid var(--accent);border-radius:4px;padding:1px 8px;display:inline-flex;align-items:center;gap:4px;
+}
+.term-chip:hover{background:var(--accent);color:#fff;text-decoration:none}
+:root[data-theme="dark"] .term-chip:hover{color:#0d1512}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .term-chip:hover{color:#0d1512}}
+.term-chip::after{content:"?";font-size:10px;opacity:.6}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.divider{border:none;border-top:1px solid var(--line);margin:26px 0}
+details.folding{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden}
+details.folding summary{padding:11px 16px;cursor:pointer;font-weight:600;font-size:13.5px;list-style:none;display:flex;align-items:center;gap:8px;color:var(--ink-2)}
+details.folding summary::before{content:"▸";font-family:var(--font-mono);transition:transform .15s}
+details.folding[open] summary::before{transform:rotate(90deg)}
+details.folding summary:hover{color:var(--ink)}
+details.folding .fold-body{padding:4px 16px 16px;border-top:1px solid var(--line)}
+
+/* ============ 生命周期缝线 ============ */
+.stitch{display:flex;align-items:flex-start;gap:0;overflow-x:auto;padding:4px 2px}
+.stitch-node{display:flex;flex-direction:column;align-items:center;min-width:66px;padding:0 5px;flex:none;position:relative;text-align:center}
+.stitch-node .dot{
+  width:11px;height:11px;border-radius:50%;border:2px solid var(--line-strong);
+  background:var(--surface);position:relative;z-index:1;flex:none;margin-top:2px;
+}
+.stitch-node .lbl{font-family:var(--font-mono);font-size:10px;color:var(--ink-3);margin-top:5px;white-space:nowrap}
+.stitch-node::before{
+  content:"";position:absolute;top:7px;left:-50%;width:100%;height:2px;
+  background-image:repeating-linear-gradient(90deg,var(--line-strong) 0 5px,transparent 5px 9px);
+}
+.stitch-node:first-child::before{display:none}
+.stitch-node.done .dot{background:var(--accent);border-color:var(--accent)}
+.stitch-node.done .lbl{color:var(--ink-2)}
+.stitch-node.done::before{background-image:repeating-linear-gradient(90deg,var(--accent) 0 5px,transparent 5px 9px)}
+.stitch-node.current .dot{background:var(--rust);border-color:var(--rust);box-shadow:0 0 0 3px var(--rust-soft)}
+.stitch-node.current .lbl{color:var(--rust);font-weight:700}
+.stitch-node.current::before{background-image:repeating-linear-gradient(90deg,var(--accent) 0 5px,transparent 5px 9px)}
+.stitch-node.rejected .dot{background:var(--crit);border-color:var(--crit)}
+.stitch-node.rejected .lbl{color:var(--crit);font-weight:700}
+.stitch-mini{display:flex;align-items:center;gap:0;font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3);flex-wrap:wrap;row-gap:2px}
+.stitch-mini .st{white-space:nowrap}
+.stitch-mini .st.done{color:var(--ink-2)}
+.stitch-mini .st.now{color:var(--rust);font-weight:700}
+.stitch-mini .sep{margin:0 3px;color:var(--line-strong)}
+
+/* ============ 日报 ============ */
+.digest-meta{display:flex;flex-wrap:wrap;gap:10px 22px;padding:13px 18px;margin-bottom:18px;font-size:13px;color:var(--ink-2);align-items:center}
+.digest-meta .stat b{font-family:var(--font-mono);color:var(--ink);font-size:15px;margin-right:4px}
+.filterbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:99px;overflow:hidden;background:var(--surface)}
+.seg button{border:none;background:none;padding:6px 15px;font-size:13px;color:var(--ink-2);font-weight:600;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff}
+:root[data-theme="dark"] .seg button[aria-pressed="true"]{color:#0d1512}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .seg button[aria-pressed="true"]{color:#0d1512}}
+.toggle-line{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink-2);cursor:pointer;user-select:none}
+.story-card{display:block;padding:18px 20px 15px;margin-bottom:14px;color:inherit;text-decoration:none;position:relative;transition:border-color .12s}
+.story-card:hover{border-color:var(--accent);text-decoration:none}
+.story-card .topline{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:9px}
+.story-card .subject{font-family:var(--font-mono);font-size:14.5px;font-weight:650;letter-spacing:-.01em;line-height:1.45;word-break:break-word}
+.story-card .hook{color:var(--ink-2);font-size:13.5px;margin-top:8px;max-width:72ch}
+.story-card .footline{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin-top:12px;padding-top:11px;border-top:1px dashed var(--line)}
+.pin-flag{position:absolute;top:14px;right:16px;font-size:11px;color:var(--rust);font-weight:700;display:flex;align-items:center;gap:4px}
+.card-terms{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.emb-note{display:flex;gap:8px;margin-top:11px;padding:8px 12px;background:var(--rust-soft);border-radius:4px;font-size:12.5px;color:var(--ink)}
+.emb-note .tag{font-weight:700;color:var(--rust);flex:none}
+.pending-card{padding:18px 20px;border-left:3px solid var(--crit)}
+.pending-card .err-line{display:flex;gap:8px;align-items:flex-start;margin-top:10px;padding:9px 12px;background:var(--crit-soft);border-radius:4px;font-size:13px}
+.pending-card .err-line .icon{color:var(--crit);font-weight:700;flex:none}
+.newterms{display:flex;flex-wrap:wrap;gap:7px;align-items:center;padding:12px 18px;font-size:13px;color:var(--ink-2)}
+.empty-state{padding:44px 20px;text-align:center;color:var(--ink-2)}
+.empty-state .big{font-size:15px;font-weight:650;color:var(--ink);margin-bottom:5px}
+
+/* ============ 故事详情 ============ */
+.crumb{font-size:12.5px;color:var(--ink-2);margin-bottom:14px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.story-head{padding:22px 24px 18px;margin-bottom:0}
+.story-head .subject{font-family:var(--font-mono);font-size:19px;font-weight:700;line-height:1.5;letter-spacing:-.01em}
+.story-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.meta-cell .k{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);font-weight:600;margin-bottom:4px}
+.meta-cell .v{font-size:13.5px}
+.lifecycle-band{margin-top:18px;padding:14px 6px 8px;background:var(--surface-2);border-radius:var(--radius);border:1px solid var(--line)}
+.lifecycle-band .band-title{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:700;padding:0 14px 8px}
+.section-block{padding:20px 24px;margin-top:14px}
+.section-block h2{font-size:16.5px;font-weight:750;display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.section-block h2 .mark{font-family:var(--font-mono);font-size:11px;color:var(--rust);font-weight:600}
+.section-block h3{font-size:14px;font-weight:700;margin:14px 0 5px}
+.section-block p+p{margin-top:8px}
+.section-block ul{margin:6px 0 0;padding-left:20px}
+.section-block li{margin:4px 0}
+.section-block .prose{font-size:14.5px;max-width:74ch}
+.opinion-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:10px}
+.opinion{border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;background:var(--surface)}
+.opinion .who{font-size:12px;font-weight:700;margin-bottom:5px;display:flex;align-items:center;gap:6px}
+.opinion.pro .who{color:var(--ok)}
+.opinion.con .who{color:var(--crit)}
+.opinion.mid .who{color:var(--warn)}
+.opinion p{font-size:13px;color:var(--ink-2)}
+.emb-panel{border:1px solid var(--rust);border-radius:var(--radius);background:var(--rust-soft);padding:16px 18px;margin-top:14px}
+.emb-panel h2{color:var(--rust);font-size:15px}
+.emb-panel .prose{color:var(--ink)}
+.ref-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.ref-list a{font-family:var(--font-mono);font-size:12.5px;word-break:break-all}
+.ref-list .kind{font-size:11px;color:var(--ink-3);margin-right:7px;font-weight:600}
+.story-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+
+/* ============ 周报 ============ */
+.week-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.trend-col{padding:16px 18px}
+.trend-col h3{font-size:14px;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.trend-col .sub{font-size:12px;color:var(--ink-2);margin-bottom:12px}
+.trend-item{padding:10px 0;border-top:1px dashed var(--line)}
+.trend-item a{font-weight:650;font-size:13.5px;font-family:var(--font-mono)}
+.trend-item .why{font-size:12.5px;color:var(--ink-2);margin-top:3px}
+.pool-item{padding:14px 18px;margin-bottom:12px}
+.pool-item .ph{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:9px}
+.pool-item .ptitle{font-weight:700;font-size:14.5px;font-family:var(--font-mono)}
+.pool-timeline{margin:0;padding:0;list-style:none}
+.pool-timeline li{display:flex;gap:10px;font-size:13px;padding:4px 0;color:var(--ink-2)}
+.pool-timeline .wk{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);flex:none;width:52px;padding-top:2px}
+.pool-timeline li.now{color:var(--ink);font-weight:600}
+.pool-timeline li.now .wk{color:var(--rust)}
+
+/* ============ 专题 ============ */
+.topic-gen{padding:18px 20px;margin-bottom:18px}
+.topic-gen label{font-weight:650;font-size:13.5px;display:block;margin-bottom:8px}
+.topic-input-row{display:flex;gap:9px;flex-wrap:wrap}
+.topic-input-row input{
+  flex:1;min-width:220px;padding:9px 13px;border:1px solid var(--line-strong);border-radius:var(--radius);
+  background:var(--bg);font-size:14px;
+}
+.preset-row{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px;align-items:center}
+.preset-row .lbl{font-size:12px;color:var(--ink-3)}
+.gen-steps{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:7px}
+.gen-steps li{display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--ink-3)}
+.gen-steps li.active{color:var(--ink);font-weight:600}
+.gen-steps li.done{color:var(--ink-2)}
+.gen-steps .st-ico{width:16px;text-align:center;font-family:var(--font-mono);flex:none}
+.topic-doc{padding:24px 26px}
+.topic-doc h2{font-size:19px;font-weight:750}
+.topic-doc h3{font-size:15px;margin:20px 0 8px;padding-left:10px;border-left:3px solid var(--rust)}
+.topic-doc p{font-size:14.5px;max-width:74ch}
+.topic-doc p+p{margin-top:8px}
+.topic-doc ul{margin:6px 0 0;padding-left:20px;font-size:14px}
+.topic-doc li{margin:4px 0}
+.compare-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+.compare-table th,.compare-table td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+.compare-table th{background:var(--surface-2);font-size:12px;letter-spacing:.04em}
+.compare-scroll{overflow-x:auto}
+
+/* ============ 术语库 ============ */
+.term-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:13px}
+.term-card{padding:15px 17px;text-align:left;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);width:100%}
+.term-card:hover{border-color:var(--accent)}
+.term-card .tname{font-family:var(--font-mono);font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.term-card .tabbr{font-size:11px;color:var(--ink-3);font-weight:400}
+.term-card .tdef{font-size:13px;color:var(--ink-2);margin-top:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.diff{font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:3px;letter-spacing:.04em}
+.diff.d1{background:var(--ok-soft);color:var(--ok)}
+.diff.d2{background:var(--warn-soft);color:var(--warn)}
+.diff.d3{background:var(--crit-soft);color:var(--crit)}
+
+/* ============ 设置 ============ */
+.set-section{padding:20px 22px;margin-bottom:16px}
+.set-section h2{font-size:16px;font-weight:750;margin-bottom:4px}
+.set-section .hint{font-size:13px;color:var(--ink-2);margin-bottom:14px;max-width:64ch}
+.src-group{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:11px}
+.src-master{display:flex;align-items:center;gap:11px;padding:12px 15px;background:var(--surface-2);flex-wrap:wrap}
+.src-master .sname{font-weight:700;font-size:14px}
+.src-master .smeta{font-size:12px;color:var(--ink-2)}
+.subsrc-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));border-top:1px solid var(--line)}
+.subsrc{display:flex;align-items:center;gap:9px;padding:9px 15px;font-size:13px;border-top:1px solid var(--line);margin-top:-1px}
+.subsrc .ssub{color:var(--ink-3);font-size:11px;font-family:var(--font-mono)}
+.switch{position:relative;display:inline-block;width:34px;height:19px;flex:none}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.switch .sl{position:absolute;inset:0;background:var(--line-strong);border-radius:99px;transition:background .15s;pointer-events:none}
+.switch .sl::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:var(--surface);top:2px;left:2px;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.switch input:checked+.sl{background:var(--accent)}
+.switch input:checked+.sl::after{transform:translateX(15px)}
+.switch input:focus-visible+.sl{outline:2px solid var(--accent);outline-offset:2px}
+.switch input[disabled]+.sl{opacity:.4}
+.phase2-row{display:flex;align-items:center;gap:10px;padding:10px 15px;border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px;background:var(--surface);opacity:.75;flex-wrap:wrap}
+.phase2-row .p2name{font-weight:650;font-size:13.5px}
+.phase2-row .p2note{font-size:12px;color:var(--ink-3);margin-left:auto}
+.badge-soon{font-size:10px;font-weight:700;background:var(--surface-2);border:1px solid var(--line-strong);color:var(--ink-2);padding:1px 7px;border-radius:3px;letter-spacing:.06em}
+.weight-table{width:100%;border-collapse:collapse}
+.weight-table th{font-size:11.5px;text-align:left;color:var(--ink-3);letter-spacing:.08em;text-transform:uppercase;padding:6px 10px;border-bottom:1px solid var(--line)}
+.weight-table td{padding:9px 10px;border-bottom:1px solid var(--line);font-size:13.5px;vertical-align:middle}
+.weight-table tr:last-child td{border-bottom:none}
+.wtag{font-weight:650;font-size:13px}
+input[type="range"]{width:120px;accent-color:var(--accent);vertical-align:middle}
+.wval{font-family:var(--font-mono);font-size:12px;font-weight:700;display:inline-block;min-width:26px;text-align:right}
+.wval.emb{color:var(--rust)}
+.key-row{display:flex;gap:9px;flex-wrap:wrap;align-items:flex-end}
+.key-field{display:flex;flex-direction:column;gap:5px;flex:1;min-width:200px}
+.key-field label{font-size:12.5px;font-weight:650;color:var(--ink-2)}
+.key-field input,.key-field select{padding:8px 12px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--bg);font-size:13.5px}
+.field-err{font-size:12.5px;color:var(--crit);display:flex;gap:6px;align-items:center;margin-top:6px}
+.field-ok{font-size:12.5px;color:var(--ok);display:flex;gap:6px;align-items:center;margin-top:6px}
+.radio-line{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:7px 0;font-size:13.5px}
+.radio-line .rlabel{font-weight:650;font-size:13px;min-width:96px;color:var(--ink-2)}
+.radio-line label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.whitelist-item{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line);font-size:13.5px;flex-wrap:wrap}
+.whitelist-item .wt{font-family:var(--font-mono);font-size:12.5px;font-weight:600}
+.form-actions{display:flex;gap:10px;margin-top:14px;align-items:center;flex-wrap:wrap}
+
+/* ============ 对话框 / Toast ============ */
+dialog{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);padding:0;max-width:600px;width:calc(100vw - 40px);box-shadow:0 12px 44px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(15,20,17,.5)}
+.dlg-head{display:flex;align-items:flex-start;gap:10px;padding:18px 22px 12px;border-bottom:1px solid var(--line)}
+.dlg-head .tt{flex:1}
+.dlg-head .tname{font-family:var(--font-mono);font-size:17px;font-weight:750}
+.dlg-close{border:none;background:none;font-size:19px;color:var(--ink-2);padding:2px 8px;border-radius:4px;line-height:1}
+.dlg-close:hover{color:var(--ink);background:var(--surface-2)}
+.dlg-body{padding:16px 22px 20px;font-size:14px;max-height:62vh;overflow-y:auto}
+.dlg-body h4{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--rust);margin:15px 0 4px;font-weight:700}
+.dlg-body h4:first-child{margin-top:0}
+.dlg-body p{color:var(--ink)}
+.dlg-body .dim{color:var(--ink-2)}
+#toast-region{position:fixed;bottom:20px;right:20px;display:flex;flex-direction:column;gap:9px;z-index:200;max-width:min(380px,calc(100vw - 40px))}
+.toast{background:var(--ink);color:var(--bg);padding:11px 16px;border-radius:var(--radius);font-size:13.5px;box-shadow:0 6px 22px rgba(0,0,0,.25);display:flex;gap:9px;align-items:flex-start;animation:tin .2s ease-out}
+.toast.err{background:var(--crit);color:#fff}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+h1[tabindex="-1"]:focus,.subject[tabindex="-1"]:focus,h2[tabindex="-1"]:focus{outline:none}
+/* ============ 移动端 ============ */
+@media (max-width:860px){
+  .app{grid-template-columns:1fr}
+  .rail{
+    position:static;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;
+    padding:10px 12px;border-right:none;border-bottom:1px solid var(--line);gap:4px;
+    overflow-x:auto;scrollbar-width:none;
+  }
+  .rail::-webkit-scrollbar{display:none}
+  .brand{border:none;padding:0 10px 0 2px;margin:0;flex:none}
+  .brand-sub{display:none}
+  .nav-label{display:none}
+  .nav-link{padding:7px 10px;border-left:none;border-bottom:2px solid transparent;font-size:13px;border-radius:4px;flex:none}
+  .nav-link[aria-current="page"]{border-left:none;border-bottom-color:var(--accent)}
+  .nav-link .glyph{display:none}
+  .rail-foot{margin:0 0 0 auto;border:none;padding:0;flex-direction:row;align-items:center;flex:none}
+  .key-pill .kp-text{display:none}
+  .main{padding:18px 14px 70px}
+  .story-meta-grid{grid-template-columns:1fr 1fr}
+  .weight-table td:nth-child(2),.weight-table th:nth-child(2){display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s !important;transition-duration:.001s !important}
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#view">跳到主要内容</a>
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <div class="brand">
+      <div class="brand-name">Thread<em>Trace</em></div>
+      <div class="brand-sub">上游底层社区情报 · v0.1 原型</div>
+    </div>
+    <div class="nav-label">报告</div>
+    <a class="nav-link" href="#/daily" data-route="daily"><span class="glyph">▤</span>日报扫描</a>
+    <a class="nav-link" href="#/weekly" data-route="weekly"><span class="glyph">▦</span>深度周报</a>
+    <a class="nav-link" href="#/topic" data-route="topic"><span class="glyph">◈</span>专题解读</a>
+    <div class="nav-label">库</div>
+    <a class="nav-link" href="#/terms" data-route="terms"><span class="glyph">⌘</span>术语库</a>
+    <div class="nav-label">系统</div>
+    <a class="nav-link" href="#/settings" data-route="settings"><span class="glyph">⚙</span>源与权重设置</a>
+    <div class="rail-foot">
+      <div class="key-pill" id="key-pill"><span class="dot"></span><span class="kp-text" id="key-pill-text">模型 key 未配置</span></div>
+      <button class="theme-btn" id="theme-btn" type="button" aria-label="切换明暗主题"><span id="theme-icon">◐</span><span id="theme-text">主题</span></button>
+    </div>
+  </nav>
+  <main class="main" id="view" tabindex="-1"></main>
+</div>
+
+<dialog id="term-dialog" aria-labelledby="dlg-title">
+  <div class="dlg-head">
+    <div class="tt">
+      <div class="tname" id="dlg-title"></div>
+      <div id="dlg-sub" style="font-size:12px;color:var(--ink-2);margin-top:3px"></div>
+    </div>
+    <button class="dlg-close" id="dlg-close" aria-label="关闭术语解释">×</button>
+  </div>
+  <div class="dlg-body" id="dlg-body"></div>
+</dialog>
+
+<div id="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+<script>
+"use strict";
+/* ================================================================
+   数据层 —— 模拟采集归一化后的 DiscussionThread / 术语 / 报告内容
+   ================================================================ */
+const TERMS = {
+  "arena":{
+    name:"Arena（共享内存区）", abbr:"bpf arena", diff:3, diffText:"硬核底层",
+    def:"一种在 BPF 程序与用户态之间共享的、虚拟地址固定的内存区域。双方可以直接使用原生指针读写，无需拷贝或转换。",
+    linux:"在 Linux BPF 语境下，arena 解决的核心痛点是：传统 BPF map 读写需要拷贝、指针每次都要校验，复杂数据结构（链表、图）几乎无法在 BPF 里表达。固定虚拟地址让 BPF 程序和用户态看到完全一致的内存布局。",
+    llvm:"编译器侧没有直接等价物，但“地址固定、双方共享布局”的思路和链接期的绝对定位、section 固定装载地址一脉相承。",
+    embedded:"对你的轻量 rBPF runtime：这就是“沙盒内共享内存窗口”的上游版本。区别在于 Linux 依赖 MMU 做地址固定与隔离，小 MCU 上只能用 MPU 区域或静态划分内存池近似，且无法按需页式扩展。",
+    scene:"BPF 程序内实现容器、链表等复杂结构；用户态零拷贝读取 BPF 产生的大量事件数据。",
+    history:"2023 年末由 BPF 社区提出原型，历经多轮评审，争论焦点是“是否对非特权 BPF 开放”。"
+  },
+  "pmp":{
+    name:"PMP", abbr:"Physical Memory Protection", diff:2, diffText:"中级",
+    def:"RISC-V 特权架构中的物理内存保护单元，用少量表项（典型 8–16 个）为机器模式以下的执行环境划分可访问的物理地址范围。",
+    linux:"Linux 在 RISC-V 上主要用 PMP 保护内核自身与 OpenSBI 固件，一般启动时静态配置后不再修改。把 PMP 用于“每任务动态隔离”是新探索，受表项数量严格限制。",
+    llvm:"LLVM 侧体现为后端需要理解保守对齐与 section 放置约束，链接脚本要保证关键区域按 PMP 粒度（2 的幂、对齐）排布。",
+    embedded:"等价物就是 ARM 的 MPU。做固件的你很熟悉：表项稀缺、区域对齐苛刻、切任务要重编程。上游讨论的“静态分区 + 有限动态重配”折中，和 RTOS 里 MPU 槽位分配是同一个问题。",
+    scene:"裸机/RTOS 的内存隔离、安全固件与不可信应用分区、Embedded Linux 无 MMU 场景。",
+    history:"RISC-V 特权规范 1.10 起稳定存在，ePMP 扩展正在补充更细的锁定与共享语义。"
+  },
+  "verifier":{
+    name:"eBPF 验证器", abbr:"verifier", diff:3, diffText:"硬核底层",
+    def:"BPF 程序加载前的静态检查器：模拟执行所有路径，证明程序不会越界、不会死循环、不会泄露内核指针，否则拒绝加载。",
+    linux:"验证器是 BPF 安全模型的核心。它的保守程度直接决定哪些程序能跑——arena 提案的很多争论本质上是“验证器能不能对共享内存做足够精确的分析”。",
+    llvm:"LLVM 侧承担 BPF 后端代码生成，验证器约束反过来影响后端能 emit 什么样的寻址模式。",
+    embedded:"对应你的 runtime 沙盒：加载时静态验证 vs 运行时检查，是同一个经典取舍。上游用“验证器 + JIT”证明静态路线在高性能场景可行，但验证器本身的复杂度（几万行 C）在小系统里不可照搬，只能简化验证目标或缩小指令子集。",
+    scene:"任何允许第三方/动态代码进入受信任域的系统：热补丁、插件、用户态下发的包处理逻辑。",
+    history:"从 eBPF 诞生起就是争议中心，历年不断放宽（有界循环、bpf_loop、函数调用），每次放宽都伴随安全评审。"
+  },
+  "overlay":{
+    name:"Overlay 链接", abbr:"overlay", diff:2, diffText:"中级",
+    def:"多段代码/数据被链接到同一个运行地址、按需换入换出的链接技术。不同 overlay 段在链接时占据相同 VMA，运行时由加载器选择当下驻留哪一份。",
+    linux:"内核基本不用 overlay（内存充足），但内核 ELF 工具链与 kallsyms 体系需要能理解 overlay 布局才能正确符号化。",
+    llvm:"这是 LLD/ld 链接脚本的领域：OVERLAY 描述符、按段独立 LMA/VMA、配合启动代码做换入。LLD 对 overlay 语义的完善直接影响裸机固件能不能从 GNU ld 平滑迁移。",
+    embedded:"对固件是直接利好：小 SRAM 大 Flash 的 MCU 上，overlay 是把不常用功能（升级逻辑、诊断、校准）分时复用内存的主流手段。热补丁系统也可以借鉴“同一 VMA 多份实体”的思路做版本切换。",
+    scene:"SRAM 受限的 MCU 固件、阶段式引导（bootloader 各阶段复用内存）、按需加载的诊断模块。",
+    history:"GNU ld 时代就存在，嵌入式用得极多但工具链支持常年粗糙；LLD 近年逐步补齐并强化校验。"
+  },
+  "sched_ext":{
+    name:"sched_ext", abbr:"scx", diff:3, diffText:"硬核底层",
+    def:"允许用 BPF 程序实现 CPU 调度器策略的内核框架：调度逻辑写成 BPF，内核提供调度原语与安全边界，崩溃可回退到默认行为。",
+    linux:"2024 年合入主线，是“内核策略可编程化”浪潮的代表。上游现在争论的是混合架构（big.LITTLE 类大小核）上的任务放置策略能开放到什么程度。",
+    llvm:"无直接关联，但 scx 程序同样走 BPF 工具链编译链路（clang -target bpf）。",
+    embedded:"意义不在于照搬——RTOS 调度器本来就由你掌控。真正的启发是它的故障隔离设计：BPF 调度器出错自动回退，这个“可编程但可回退”的模式正是动态 runtime 热更新该有的安全姿势。",
+    scene:"延迟敏感型负载定制调度、游戏/云主机能耗优化、实验性调度研究的快速验证。",
+    history:"源于 Meta 的多年实践，合并前经历了长达两年的 RFC 与激烈争论，是可编程内核方向的标志性落地。"
+  },
+  "mergewindow":{
+    name:"合并窗口", abbr:"merge window", diff:1, diffText:"入门",
+    def:"每个内核版本发布后的头两周，子系统维护者向 Linus 提交本周期改动的高峰期。窗口关闭后只接受修复，进入 rc 稳定化阶段。",
+    linux:"节奏的主时钟：大特性必须在窗口开启前进入 linux-next 充分浸泡，否则顺延一个版本。观察一个补丁系列“是否赶上本窗口”是判断其落地速度的关键信号。",
+    llvm:"LLVM 用版本分支（release/NN.x）而非合并窗口，节奏不同：特性随时进 main，分支点后收敛。",
+    embedded:"对固件开发的借鉴：如果你的 runtime 走滚动式集成，同样需要一个“特性冻结线”，否则热补丁的基线永远在打移靶。",
+    scene:"判断某特性最早出现在哪个内核版本；规划下游 BSP 何时跟进上游。",
+    history:"自 2.6 时代确立的两周窗口制，是 Linux 开发流水线几十年不变的心脏节律。"
+  },
+  "lld":{
+    name:"LLD", abbr:"LLVM linker", diff:2, diffText:"中级",
+    def:"LLVM 项目的链接器，目标是取代 GNU ld：更快、错误信息更清晰、代码库现代。对嵌入式最重要的是它对链接脚本与 overlay 语义的兼容性程度。",
+    linux:"内核已可用 LLD 链接（CONFIG_LD_IS_LLD），架构支持逐年在补齐。",
+    llvm:"LLVM 社区近期的焦点：强化 overlay 校验、压缩 debug section、裸机目标开箱体验（无需手写全套启动脚本）。",
+    embedded:"迁移价值真实存在：更好的 LTO 配合、更清晰的诊断。卡点通常是非标链接脚本语法差异与 libgcc/compiler-rt 的细微行为差。",
+    scene:"裸机固件链接、跨平台统一工具链、大项目链接速度优化。",
+    history:"2017 年起逐步成熟，嵌入式场景是最后几个被认真对待的领域之一。"
+  },
+  "regression":{
+    name:"回归报告", abbr:"regression", diff:1, diffText:"入门",
+    def:"指认“上个版本能工作、这个版本坏了”的报告。内核社区对回归零容忍：已确认的回归必须在发布前修复或回退。",
+    linux:"regression 是 LKML 上优先级最高的邮件类型之一，往往会打断正常评审节奏。跟踪回归列表是判断“什么改动实际影响面大”的反向指标。",
+    llvm:"LLVM 用 issue tracker 管理，回归同样会被标记 release blocker。",
+    embedded:"固件同理：热补丁系统最该建的 metrics 就是“补丁回归率”，而不是补丁数量。",
+    scene:"版本升级前的风险评估；判断某子系统近期稳定性。",
+    history:"“No regressions” 是内核社区的第一准则，由 Linus 反复强调多年。"
+  }
+};
+
+const STORIES = [
+  {
+    id:"bpf-arena",
+    source:"linux", sub:"bpf@vger.kernel.org",
+    subject:"[PATCH v4 0/8] bpf: introduce zero-copy shared arenas with fixed virtual addresses",
+    hook:"让 BPF 程序和用户态用原生指针直接共享复杂数据结构——BPF 表达能力的一次实质性扩张，但“是否对非特权程序开放”成为评审的硬分歧点。",
+    stage:"v4 · 评审中", stageShort:"v4",
+    score:92, emb:95, trend:"explore", trendText:"探索性方向",
+    tags:["eBPF","内存","沙盒"], terms:["arena","verifier"],
+    author:"Andrii N.（BPF 维护者之一）", msgs:47, versions:4,
+    lifecycle:[["RFC","done"],["v1","done"],["v2","done"],["v3","done"],["v4 评审中","current"],["维护者裁决",""],["合入 next",""]],
+    pain:"BPF 的 map 语义要求每次读写都做拷贝与校验，链表、图这类有指针关系的复杂结构几乎无法表达。大量真实负载（连接跟踪、拓扑感知调度、用户态协同缓存）被迫拆成笨拙的 kv 对，性能与可维护性双双受损。",
+    plan:"引入 arena：一块内核分配的共享内存，在用户态和 BPF 程序中映射到同一固定虚拟地址。BPF 程序内的原生指针在两侧都有效，验证器只需约束访问不越出 arena 边界。补丁同时扩展验证器对固定地址区域的跟踪能力，并提供按 CPU 划分的 arena 变体降低并发开销。",
+    opinions:{
+      pro:"维护者阵营认为这补上了 BPF 最后一块表达力短板：此前每次“绕开 map 语义”的尝试（bpf_ringbuf 保留内存、arena 原型实验）都证明需求真实存在。v3 后验证器方案收敛，技术可行性已基本无争议。",
+      con:"硬反对集中在安全面：若向非特权 BPF 开放，可写共享内存显著扩大攻击面——用户态与 BPF 之间的指针一致性依赖验证器全程不出错，一旦验证器有漏洞，利用原语直接翻倍。有评审者明确要求初版仅限 CAP_SYS_ADMIN。",
+      mid:"折中路线正在形成：首版仅特权程序可用 + 按 CPU 分区的 arena 限制写入竞争；非特权开放作为后续独立提案，配独立的审计与 fuzzing 计划。v4 已按此方向收敛，维护者表态“方向上可以接受”。"
+    },
+    embMean:"这是上游在回答一个你也在回答的问题：沙盒内动态代码如何与宿主高效交换复杂数据。Linux 的答案是“固定地址共享内存 + 静态验证保证边界”，它依赖 MMU 的地址固定能力；在你的轻量 rBPF runtime 里，没有 MMU 就意味着必须用 MPU 区域或静态内存池近似，且验证目标必须简化——但“共享窗口 + 加载时验证”的骨架可以直接借鉴。反过来的约束也要看清：这套设计的安全论证严重绑定完整版验证器的能力，简化验证器时，arena 的开放范围也要同步收紧。",
+    refs:[
+      ["v4 封面信","https://lore.kernel.org/bpf/20251118-arena-v4-cover"],
+      ["v3 → v4 评审记录","https://lore.kernel.org/bpf/20251104-arena-v3-review"],
+      ["RFC 原始提案","https://lore.kernel.org/bpf/20250902-arena-rfc"]
+    ]
+  },
+  {
+    id:"riscv-pmp",
+    source:"linux", sub:"linux-riscv@lists.infradead.org",
+    subject:"[RFC 0/5] riscv: dynamic PMP-based task isolation for embedded Linux",
+    hook:"在无 MMU 或 MPU 受限的 RISC-V 嵌入式 Linux 上用 PMP 做任务级隔离——表项只有个位数，硬约束摆在明面上，社区在争“这件事到底该不该在内核里做”。",
+    stage:"RFC · 征集意见", stageShort:"RFC",
+    score:84, emb:92, trend:"explore", trendText:"探索性方向",
+    tags:["RISC-V","PMP","隔离","裸机"], terms:["pmp","regression"],
+    author:"嵌入式厂商工程师（首次提案）", msgs:23, versions:1,
+    lifecycle:[["RFC 征集意见","current"],["方向裁决",""],["v1",""],["评审迭代",""],["合入评估",""]],
+    pain:"一批低成本 RISC-V 芯片（无 MMU 或仅有不完整 MMU）开始跑嵌入式 Linux，但进程间完全没有内存隔离：任何一个应用崩溃或越界都能拖垮整机和关键任务。RT-linux 混合部署的场景（实时核 + Linux 核）进一步放大了这个问题。",
+    plan:"提案在上下文切换时重编程 PMP：为每个任务保留 2–3 个 PMP 表项刻画其内存域，内核与硬件关键区域常驻锁定表项。同时引入编译期静态分区作为兜底，把动态重配限制在“必要时”。",
+    opinions:{
+      pro:"支持者（主要来自嵌入式厂商）认为即使粗粒度，也比完全没有隔离强一个量级，且能覆盖大量现实中根本不跑不受信第三方代码的场景。",
+      con:"反对者（RISC-V 内核维护者）指出三个硬问题：表项数量太少导致能表达的内存域极其粗糙；切换时重编程有真实开销且动摇实时性；最关键是安全论证——PMP 的重编程窗口本身可能成为竞态攻击面。“别把 PMP 假装成 MPU 的完整替代品”。",
+      mid:"目前唯一的折中雏形：把动态重配收敛到“少量受保护服务”而非全系统每任务隔离，其余靠编译期静态分区。是否能被接受尚无共识。"
+    },
+    embMean:"这场讨论几乎是为你量身定做的对照实验：上游正在用 RISC-V Linux 重走 RTOS 里 MPU 分配的老路，并且撞上了完全相同的墙——表项稀缺、切换开销、安全论证。值得借鉴的是“静态分区为主、动态重配为辅”的混合思路，这正是固件里 MPU 槽位管理的常见做法被反向验证。如果提案推进，对“同一份固件在虚拟板与真实 MCU 上行为一致”的测试基础设施也会有影响。",
+    refs:[
+      ["RFC 封面信","https://lore.kernel.org/linux-riscv/20251125-pmp-iso-rfc"],
+      ["维护者第一轮回复","https://lore.kernel.org/linux-riscv/20251126-pmp-review"]
+    ]
+  },
+  {
+    id:"lld-overlay",
+    source:"llvm", sub:"lld / llvm-dev",
+    subject:"[PATCH] lld: harden OVERLAY support — compressed sections, stricter VMA/LMA checks for bare-metal ELF",
+    hook:"LLD 补齐嵌入式 overlay 链接的最后几块短板：压缩段参与 overlay、VMA/LMA 冲突的硬性报错、与 compiler-rt 的开箱配合。已进入主线，下个版本可用。",
+    stage:"已合入主线", stageShort:"已合入",
+    score:78, emb:88, trend:"landing", trendText:"强落地趋势",
+    tags:["链接器 LLD","裸机","工具链"], terms:["overlay","lld"],
+    author:"LLVM 嵌入式工具链贡献者", msgs:19, versions:3,
+    lifecycle:[["提案","done"],["v1","done"],["v2 评审","done"],["合入主线","current"]],
+    pain:"裸机固件里 overlay 是刚需（SRAM 小、Flash 大，低频功能分时复用内存），但 LLD 长期把 overlay 当二等公民：压缩 debug 段与 overlay 组合直接静默出错，VMA/LMA 冲突只在运行时才暴露，诊断信息对嵌入式布局毫无帮助。这成为 GNU ld → LLD 迁移的最后几个真实卡点之一。",
+    plan:"三管齐下：overlay 段参与压缩时给出明确语义与校验；链接期对 VMA/LMA 重叠做硬报错并打印布局图；为裸机目标提供默认的启动配合（与 compiler-rt 的 overlay 拷贝例程对齐）。",
+    opinions:{
+      pro:"评审过程异常顺利——需求来自真实嵌入式用户，补丁附带完整的 linker script 测试集，维护者第三轮即给出 LGTM。",
+      con:"唯一争议是“严格报错会不会破坏存量脚本”：有下游项目的 GNU ld 脚本依赖了历史宽松行为。",
+      mid:"最终折中：严格检查默认开启，保留 --no-overlay-check 兼容开关并标记为弃用过渡。"
+    },
+    embMean:"这是少有的“可以直接安排迁移验证”的上游变化。行动建议：用现有固件的 overlay 链接脚本在 LLD 下重链接，重点核对压缩段与启动拷贝例程的配合；热补丁系统可以借鉴同一 VMA 多份实体 + 显式换入的语义做补丁版本切换，比重定位方案简单得多。",
+    refs:[
+      ["补丁评审","https://reviews.llvm.org/lld-overlay-hardening"],
+      ["合入提交","https://github.com/llvm/llvm-project/commit/lld-overlay"]
+    ]
+  },
+  {
+    id:"clang-mmio",
+    source:"llvm", sub:"clang-dev",
+    subject:"[RFC] clang static analyzer: checking MMIO ordering constraints in bare-metal drivers",
+    hook:"用静态分析检查裸机驱动里 MMIO 访问顺序错误（漏内存屏障、错序的寄存器写序列）——方向价值公认，但“误报率能不能压住”决定它的生死。",
+    stage:"RFC · 早期", stageShort:"RFC",
+    score:66, emb:74, trend:"explore", trendText:"探索性方向",
+    tags:["静态分析","裸机","Clang"], terms:["lld"],
+    author:"编译器研究者 + 芯片厂工程师联合", msgs:31, versions:1,
+    lifecycle:[["RFC 征集意见","current"],["原型验证",""],["v1 补丁",""]],
+    pain:"裸机驱动的 MMIO 错误是嵌入式最隐蔽的 bug 类别：漏一个 barrier，实验室里一切正常，量产后千分之一概率死机。现有静态分析基本不建模“寄存器写序 + barrier”语义。",
+    plan:"在 clang static analyzer 增加 MMIO 模型：把标注过的寄存器访问纳入顺序约束检查，配合属性标注声明必需的屏障点。",
+    opinions:{
+      pro:"嵌入式社区反响热烈，数家芯片厂工程师提供了真实 bug 案例作为测试输入。",
+      con:"质疑集中在误报率：MMIO 习惯写法千差万别，没有标注的存量代码会爆量告警；建模不全时漏报又会给人虚假信心。",
+      mid:"可行路径似乎是“标注驱动、默认宽松”：只检查显式标注的驱动代码，承认覆盖不全但保证信号质量。"
+    },
+    embMean:"对你的固件工作流，这个方向一旦可用就是免费的审计层。值得现在就做的是：观察它的标注体系设计——如果按“标注驱动”路线推进，你在自己的驱动库里提前埋好兼容标注，未来可以零成本接入。",
+    refs:[["RFC 讨论串","https://discourse.llvm.org/t/mmio-ordering-rfc"]]
+  },
+  {
+    id:"scx-hybrid",
+    source:"linux", sub:"sched / linux-kernel",
+    subject:"[PATCH v7 0/4] sched_ext: selective migration controls for hybrid big.LITTLE-class cores",
+    hook:"", stage:"待分析", stageShort:"待分析",
+    score:null, emb:null, trend:null, trendText:"",
+    tags:["调度","sched_ext"], terms:["sched_ext"],
+    author:"—", msgs:58, versions:7,
+    analysisFailed:true,
+    failReason:"模型 API key 未配置，分析流水线在相关性判断步骤中止。线程数据已完整采集并保留。"
+  },
+  {
+    id:"bpf-noisy",
+    source:"linux", sub:"bpf@vger.kernel.org",
+    subject:"[PATCH] bpf: miscellaneous verifier logging cleanups and typo fixes",
+    hook:"验证器日志输出的措辞统一与拼写修复，无行为变化。",
+    stage:"已合入", stageShort:"已合入",
+    score:21, emb:12, trend:"noisy", trendText:"低价值 · 已降噪",
+    tags:["eBPF","清理"], terms:[],
+    author:"—", msgs:4, versions:1,
+    lowValue:true
+  }
+];
+
+const NOISE = [
+  "拼写 / 注释 / 日志措辞修复 × 31（规则：非功能改动的单补丁，无 maintainer 讨论）",
+  "「Acked-by / Reviewed-by / LGTM」纯表态回复 × 117（规则：无技术内容的单行回复）",
+  "驱动小修：单设备 quirks、dts 微调 × 14（规则：未命中兴趣标签且分数 < 30）",
+  "桌面 / 服务器平台专属优化讨论 × 6（规则：嵌入式相关性 < 20）",
+  "已关闭问题的重复报告 × 3（规则：线程去重，合并进原始线程）"
+];
+
+const WEEKLY = {
+  range:"2025 第 48 周 · 11/17 – 11/23",
+  overviewLinux:"内核侧本周重心明显偏向「可编程内核」：BPF 内存模型（arena）与调度可编程性（sched_ext 混合架构控制）两条线同时推进。值得注意的不是单个补丁，而是两条线共享同一套方法论——把策略挪进 BPF、把安全论证压给验证器。回归列表偏长，主要集中在内存管理子系统的清理改动，侧面反映该子系统正处于密集重构期。",
+  overviewLlvm:"编译器侧的焦点罕见地偏向嵌入式：LLD 的 overlay 强化合入主线、MMIO 顺序静态检查进入 RFC。两个社区本周在「资源受限环境下的正确性论证」上出现了呼应——内核用验证器做加载时论证，编译器用静态分析做编译期论证。",
+  pool:[
+    { title:"BPF arena 共享内存模型", id:"bpf-arena", timeline:[
+      ["W44","RFC 发布，提出固定虚拟地址共享内存"],
+      ["W45","v1–v2：验证器方案大改，按 CPU 分区变体引入"],
+      ["W47","v3：非特权开放问题成为唯一硬分歧"],
+      ["W48","v4：收敛为「首版仅特权」，维护者方向性认可"]
+    ]},
+    { title:"RISC-V PMP 任务级隔离", id:"riscv-pmp", timeline:[
+      ["W46","嵌入式厂商内部 POC 在峰会展示"],
+      ["W48","RFC 正式进入 linux-riscv，维护者提出三项硬质疑"]
+    ]},
+    { title:"LLD 嵌入式 overlay 支持", id:"lld-overlay", timeline:[
+      ["W45","初版补丁，评审焦点在存量脚本兼容性"],
+      ["W47","v3 带完整测试集，获得 LGTM"],
+      ["W48","合入主线，兼容开关标记弃用过渡"]
+    ]}
+  ]
+};
+
+const TOPIC_REPORT = {
+  title:"上游 eBPF 隔离模型三个月脉络：从 map 语义到共享内存",
+  period:"覆盖窗口：2025/09 – 2025/11 · 来源：bpf@vger.kernel.org、linux-mm、交叉引用 clang BPF 后端讨论",
+  sections: true
+};
+
+/* ================================================================
+   应用状态
+   ================================================================ */
+const state = {
+  keyConfigured:false,
+  keyMask:"",
+  analysis:{"scx-hybrid":"failed"},   // failed | loading | done
+  pinned:new Set(["bpf-arena"]),
+  filter:{src:"all", embOnly:false},
+  termDiff:"all",
+  topicStatus:"idle",                 // idle | running | done
+  sources:{
+    linux:{on:true, subs:{bpf:true, riscv:true, mm:true, sched:true, security:false, drivers:false, baremetal:true}},
+    llvm:{on:true, subs:{llvmdev:true, clangdev:true, lld:true, riscvbe:true, baremetal:true}}
+  }
+};
+
+/* ================================================================
+   工具函数
+   ================================================================ */
+const $=s=>document.querySelector(s);
+const $$=s=>[...document.querySelectorAll(s)];
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function toast(msg, isErr){
+  const t=document.createElement("div");
+  t.className="toast"+(isErr?" err":"");
+  t.textContent=msg;
+  $("#toast-region").appendChild(t);
+  setTimeout(()=>{t.style.opacity="0";t.style.transition="opacity .3s";setTimeout(()=>t.remove(),320)},3400);
+}
+function trendChip(s){
+  if(!s.trend) return "";
+  const cls={landing:"landing",explore:"explore",noisy:"noisy"}[s.trend];
+  const glyph={landing:"▲",explore:"◆",noisy:"▾"}[s.trend];
+  return `<span class="trend ${cls}">${glyph} ${s.trendText}</span>`;
+}
+function scoreBars(s){
+  if(s.score==null) return "";
+  return `<div class="scorebar" title="技术价值评分"><span>技术</span><span class="track"><span class="fill" style="display:block;width:${s.score}%"></span></span><span class="val num">${s.score}</span></div>
+  <div class="scorebar emb" title="嵌入式相关性评分"><span>嵌入</span><span class="track"><span class="fill" style="display:block;width:${s.emb}%"></span></span><span class="val num">${s.emb}</span></div>`;
+}
+function miniStitch(lc){
+  if(!lc) return "";
+  const parts=lc.map(([lbl,st])=>{
+    const cls=st==="current"?"now":st==="done"?"done":"";
+    return `<span class="st ${cls}">${esc(lbl)}</span>`;
+  });
+  return `<div class="stitch-mini" aria-label="补丁生命周期">${parts.join('<span class="sep">›</span>')}</div>`;
+}
+function fullStitch(lc){
+  const nodes=lc.map(([lbl,st])=>{
+    const cls=st==="current"?"current":st==="done"?"done":st==="rejected"?"rejected":"";
+    const aria=st==="current"?' aria-current="step"':"";
+    return `<li class="stitch-node ${cls}"${aria}><span class="dot"></span><span class="lbl">${esc(lbl)}</span></li>`;
+  }).join("");
+  return `<ol class="stitch" style="list-style:none;margin:0;padding-left:6px">${nodes}</ol>`;
+}
+function termChips(ids){
+  if(!ids||!ids.length) return "";
+  return `<div class="card-terms">${ids.map(id=>`<button class="term-chip" data-term="${id}" type="button">${esc(TERMS[id].name)}</button>`).join("")}</div>`;
+}
+function srcChip(s){
+  return s.source==="linux"
+    ? `<span class="chip src-linux">Linux · ${esc(s.sub.split("@")[0])}</span>`
+    : `<span class="chip src-llvm">LLVM · ${esc(s.sub.split(" ")[0])}</span>`;
+}
+
+/* ================================================================
+   术语对话框
+   ================================================================ */
+let dlgTrigger=null;
+function openTerm(id, trigger){
+  const t=TERMS[id]; if(!t) return;
+  dlgTrigger=trigger||null;
+  $("#dlg-title").textContent=t.name;
+  $("#dlg-sub").innerHTML=`<span class="diff d${t.diff}">${t.diffText}</span> <span class="mono" style="font-size:11px;margin-left:6px">${esc(t.abbr)}</span>`;
+  $("#dlg-body").innerHTML=`
+    <h4>基础定义</h4><p>${esc(t.def)}</p>
+    <h4>在 Linux 里</h4><p class="dim">${esc(t.linux)}</p>
+    <h4>在 LLVM 里</h4><p class="dim">${esc(t.llvm)}</p>
+    <h4>嵌入式 / RTOS 对照</h4><p>${esc(t.embedded)}</p>
+    <h4>典型场景</h4><p class="dim">${esc(t.scene)}</p>
+    <h4>相关历史</h4><p class="dim">${esc(t.history)}</p>`;
+  const dlg=$("#term-dialog");
+  dlg.showModal();
+  $("#dlg-close").focus();
+}
+$("#dlg-close").addEventListener("click",()=>$("#term-dialog").close());
+$("#term-dialog").addEventListener("close",()=>{ if(dlgTrigger&&dlgTrigger.isConnected) dlgTrigger.focus(); });
+document.addEventListener("click",e=>{
+  const chip=e.target.closest("[data-term]");
+  if(chip){
+    if(chip.closest("a")) e.preventDefault();
+    openTerm(chip.dataset.term, chip);
+  }
+});
+
+/* scx 线程分析完成后补齐的故事数据 */
+function enrichStory(s){
+  if(s.id!=="scx-hybrid") return s;
+  return {
+    ...s,
+    hook:"sched_ext 向混合架构（大小核）开放任务迁移的精细控制——云厂商要性能，嵌入式看客真正该学的是它的故障回退设计。",
+    score:71, emb:68, trend:"noisy", trendText:"热闹但落地弱",
+    stage:"v7 · 僵持中",
+    terms:["sched_ext"],
+    lifecycle:[["RFC","done"],["v1–v6","done"],["v7 僵持","current"],["维护者裁决",""]],
+    pain:"sched_ext 合入后，调度策略可编程化的下一个战场是混合架构：性能核与能效核的任务放置对延迟和功耗影响巨大，通用启发式覆盖不了场景差异，各方都希望用自己的 BPF 调度器接管迁移决策。",
+    plan:"v7 提案开放选择性迁移接口：BPF 调度器可以声明每任务的核亲和偏好，内核保留最终裁决与回退。",
+    opinions:{
+      pro:"云厂商阵营展示了真实的延迟与能耗收益数据，论据充分。",
+      con:"维护者态度冷淡：接口一旦开放即成 ABI，而混合架构的硬件语义在各厂商间差异巨大，现在收口为时过早。讨论热度高，但 v6 → v7 之间代码实质变化不大。",
+      mid:"暂无折中——这正是典型的「热闹但落地弱」信号：讨论量很大、迭代版本很多，但维护者未给出可接受的收敛方向。"
+    },
+    embMean:"别把版本号骗了自己：v7 不代表接近合入。对你的价值是设计启发而非跟进对象——sched_ext 的「BPF 策略出错自动回退默认调度」是热补丁系统该有的安全姿势：动态下发的逻辑必须有一个永远可用的兜底行为。至于大小核放置策略本身，RTOS 里你本来就完全掌控调度器，无需等待上游。",
+    refs:[["v7 封面信","https://lore.kernel.org/lkml/20251120-scx-hybrid-v7"],["合并回顾：sched_ext 两年评审复盘","https://lore.kernel.org/lkml/scx-retro"]]
+  };
+}
+
+/* ================================================================
+   视图：日报
+   ================================================================ */
+function viewDaily(){
+  const vis=STORIES.filter(s=>{
+    if(state.filter.src!=="all"&&s.source!==state.filter.src) return false;
+    if(state.filter.embOnly&&(!s.emb||s.emb<70)&&!s.analysisFailed) return false;
+    return true;
+  });
+  const main=vis.filter(s=>!s.lowValue);
+  const cards=main.map(s=>{
+    if(s.analysisFailed&&state.analysis[s.id]==="done") s=enrichStory(s);
+  if(s.analysisFailed&&state.analysis[s.id]!=="done"){
+      const loading=state.analysis[s.id]==="loading";
+      return `<article class="card pending-card" aria-label="待分析的线程">
+        <div class="topline">${srcChip(s)}<span class="chip stage">已采集 · ${s.msgs} 封 · ${s.versions} 个版本</span><span class="chip" style="border-color:var(--crit);color:var(--crit)">⚠ 待分析</span></div>
+        <div class="subject mono">${esc(s.subject)}</div>
+        ${loading
+          ?`<div class="err-line" style="background:var(--accent-soft)"><span class="spin" role="status" aria-label="分析中"></span><span>分析流水线运行中：相关性判断 → 故事提炼 → 术语解释…（约 20–40 秒，原型中为演示缩短）</span></div>`
+          :`<div class="err-line"><span class="icon">✕</span><div><b>分析失败：</b>${esc(s.failReason)}<div style="margin-top:6px;font-size:12.5px;color:var(--ink-2)">修复后可直接重试，无需重新采集。</div></div></div>
+            <div style="display:flex;gap:9px;margin-top:12px;flex-wrap:wrap">
+              <button class="btn small primary" data-retry="${s.id}" type="button">重试分析</button>
+              <a class="btn small ghost" href="#/settings">去配置 API key</a>
+            </div>`}
+      </article>`;
+    }
+    const pinned=state.pinned.has(s.id);
+    return `<a class="card story-card" href="#/story/${s.id}">
+      ${pinned?`<span class="pin-flag">◈ 长线跟踪</span>`:""}
+      <div class="topline">${srcChip(s)}<span class="chip stage">${esc(s.stage)}</span>${trendChip(s)}</div>
+      <div class="subject">${esc(s.subject)}</div>
+      <p class="hook">${esc(s.hook)}</p>
+      ${miniStitch(s.lifecycle)}
+      ${termChips(s.terms)}
+      <div class="footline">${scoreBars(s)}<span style="font-size:12px;color:var(--ink-3)">${s.msgs} 封邮件 · ${s.versions} 个版本迭代</span></div>
+    </a>`;
+  }).join("");
+  const empty=main.length===0?`<div class="card empty-state"><div class="big">当前过滤条件下没有故事</div><p>试试放宽来源过滤，或关闭「只看高嵌入式相关性」。也可能是权重配置把一切都压到了阈值以下——去<a href="#/settings">设置</a>检查。</p></div>`:"";
+  const lowCount=STORIES.filter(s=>s.lowValue).length;
+  return `<div class="view">
+    <header class="page-head">
+      <div class="page-eyebrow">Daily Scan · 2025-11-24</div>
+      <h1 class="page-title" tabindex="-1">日报 · 不要漏大事</h1>
+      <p class="page-desc">过去 24 小时的线程归并结果。按「技术价值 × 嵌入式相关性」排序，噪声已按规则主动过滤，规则透明可查。</p>
+    </header>
+    <div class="card digest-meta">
+      <span class="stat"><b class="num">142</b>封原始邮件</span>
+      <span class="stat"><b class="num">19</b>条归并线程</span>
+      <span class="stat"><b class="num">${main.length + lowCount}</b>条进入日报</span>
+      <span class="stat"><b class="num">1</b>条待分析</span>
+      <span class="stat" style="color:var(--ink-3)">Linux 活跃：bpf · riscv ｜ LLVM 活跃：lld · clang</span>
+    </div>
+    <div class="filterbar" role="group" aria-label="日报过滤">
+      <div class="seg" role="group" aria-label="按来源过滤">
+        <button type="button" data-fsrc="all" aria-pressed="${state.filter.src==="all"}">全部来源</button>
+        <button type="button" data-fsrc="linux" aria-pressed="${state.filter.src==="linux"}">Linux</button>
+        <button type="button" data-fsrc="llvm" aria-pressed="${state.filter.src==="llvm"}">LLVM</button>
+      </div>
+      <label class="toggle-line"><input type="checkbox" id="f-emb" ${state.filter.embOnly?"checked":""}> 只看高嵌入式相关性（≥70）</label>
+    </div>
+    ${cards||empty}
+    <div class="card newterms"><b style="flex:none">当日新增术语：</b>${["arena","pmp","overlay"].map(id=>`<button class="term-chip" data-term="${id}" type="button">${esc(TERMS[id].name)}</button>`).join("")}<span style="font-size:12px;color:var(--ink-3)">自动提取，待复核 · 全部见<a href="#/terms">术语库</a></span></div>
+    <div style="height:14px"></div>
+    <details class="folding">
+      <summary>降噪说明：今天主动跳过了什么（171 条）</summary>
+      <div class="fold-body">
+        <ul style="margin:8px 0 0;padding-left:20px;font-size:13.5px;color:var(--ink-2)">
+          ${NOISE.map(n=>`<li>${esc(n)}</li>`).join("")}
+        </ul>
+        <p style="font-size:12.5px;color:var(--ink-3);margin-top:10px">打分过滤不是魔法：如果发现漏掉了重要内容，去<a href="#/settings">设置</a>调整兴趣权重或子源开关，明日的日报会按新规则重算。</p>
+      </div>
+    </details>
+  </div>`;
+}
+
+/* ================================================================
+   视图：故事详情
+   ================================================================ */
+function viewStory(id){
+  const s=STORIES.find(x=>x.id===id);
+  if(!s) return `<div class="view"><div class="card empty-state"><div class="big">线程不存在</div><p><a href="#/daily">返回日报</a></p></div></div>`;
+  if(s.analysisFailed&&state.analysis[s.id]!=="done"){
+    return `<div class="view"><div class="card empty-state"><div class="big">该线程尚未完成分析</div><p style="margin:8px 0 14px">回到日报重试分析，完成后即可查看完整故事。</p><a class="btn primary" href="#/daily">返回日报</a></div></div>`;
+  }
+  const pinned=state.pinned.has(s.id);
+  const data=enrichStory(s);
+  return `<div class="view">
+    <nav class="crumb" aria-label="面包屑"><a href="#/daily">← 日报</a><span style="color:var(--line-strong)">/</span><span>故事详情</span></nav>
+    <article class="card story-head">
+      <div class="topline" style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px">${srcChip(s)}<span class="chip stage">${esc(data.stage)}</span>${trendChip(data)}</div>
+      <h1 class="subject" tabindex="-1">${esc(data.subject)}</h1>
+      <div class="story-meta-grid">
+        <div class="meta-cell"><div class="k">发起者</div><div class="v">${esc(data.author)}</div></div>
+        <div class="meta-cell"><div class="k">规模</div><div class="v num">${data.msgs} 封邮件 · ${data.versions} 个版本</div></div>
+        <div class="meta-cell"><div class="k">评分</div><div class="v">${scoreBars(data)}</div></div>
+        <div class="meta-cell"><div class="k">领域标签</div><div class="v">${data.tags.map(t=>`<span class="chip">${esc(t)}</span>`).join(" ")}</div></div>
+      </div>
+      <div class="lifecycle-band">
+        <div class="band-title">补丁生命周期</div>
+        ${fullStitch(data.lifecycle)}
+      </div>
+      <div class="story-actions">
+        <button class="btn small ${pinned?"":"primary"}" id="pin-btn" type="button">${pinned?"◈ 已在长线跟踪池 · 点击移出":"☆ 钉入长线跟踪池"}</button>
+        <a class="btn small ghost" href="#/topic">就此方向生成专题</a>
+      </div>
+    </article>
+
+    <section class="card section-block" aria-labelledby="sec-pain">
+      <h2 id="sec-pain"><span class="mark">01</span>背景：原来的痛点是什么</h2>
+      <div class="prose"><p>${esc(data.pain)}</p></div>
+    </section>
+    <section class="card section-block" aria-labelledby="sec-plan">
+      <h2 id="sec-plan"><span class="mark">02</span>现在的方案</h2>
+      <div class="prose"><p>${esc(data.plan)}</p></div>
+      ${data.terms&&data.terms.length?`<h3>涉及术语</h3>${termChips(data.terms)}`:""}
+    </section>
+    <section class="card section-block" aria-labelledby="sec-opinion">
+      <h2 id="sec-opinion"><span class="mark">03</span>社区有哪几派意见</h2>
+      <div class="opinion-grid">
+        <div class="opinion pro"><div class="who">▲ 支持方</div><p>${esc(data.opinions.pro)}</p></div>
+        <div class="opinion con"><div class="who">✕ 硬反对点 · 最值钱</div><p>${esc(data.opinions.con)}</p></div>
+        <div class="opinion mid"><div class="who">◆ 折中路线</div><p>${esc(data.opinions.mid)}</p></div>
+      </div>
+    </section>
+    <section class="card section-block" style="border-color:var(--rust)" aria-labelledby="sec-emb">
+      <div class="emb-panel" style="margin:0;border:none;background:none;padding:0">
+        <h2 id="sec-emb"><span class="mark">04</span>对嵌入式底层开发意味着什么</h2>
+        <div class="prose"><p>${esc(data.embMean)}</p></div>
+      </div>
+    </section>
+    <section class="card section-block" aria-labelledby="sec-refs">
+      <h2 id="sec-refs"><span class="mark">05</span>原始线索 · 可回查</h2>
+      <ul class="ref-list">
+        ${data.refs.map(([k,u])=>`<li><span class="kind">${esc(k)}</span><a href="${u}" target="_blank" rel="noopener">${esc(u)}</a></li>`).join("")}
+      </ul>
+      <p style="font-size:12px;color:var(--ink-3);margin-top:10px">原型边界：链接为示意格式，真实产品中指向 lore.kernel.org / reviews.llvm.org 的归档页。</p>
+    </section>
+  </div>`;
+}
+
+/* ================================================================
+   视图：周报
+   ================================================================ */
+function viewWeekly(){
+  return `<div class="view view-wide">
+    <header class="page-head">
+      <div class="page-eyebrow">Weekly Deep Dive · ${esc(WEEKLY.range)}</div>
+      <h1 class="page-title" tabindex="-1">深度周报 · 从新闻到走向</h1>
+      <p class="page-desc">本周强信号：可编程内核双线推进，编译器社区罕见偏向嵌入式。趋势按落地信号强度三分，拒绝被「热闹」带偏。</p>
+    </header>
+
+    <section class="card section-block" style="margin-top:0" aria-labelledby="wk-ov">
+      <h2 id="wk-ov"><span class="mark">01</span>全景概览</h2>
+      <div class="prose">
+        <h3 style="margin-top:0">Linux 内核</h3><p>${esc(WEEKLY.overviewLinux)}</p>
+        <h3>LLVM / Clang</h3><p>${esc(WEEKLY.overviewLlvm)}</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="wk-trend" style="margin-top:22px">
+      <h2 id="wk-trend" style="font-size:16.5px;margin-bottom:4px"><span class="mark mono" style="font-size:11px;color:var(--rust)">02</span> 趋势研判 · 三类分明</h2>
+      <p style="font-size:13px;color:var(--ink-2);margin-bottom:12px">区分「真要落地」「值得长期观察」「知道就行」——这是本系统与普通新闻摘要的核心差异。</p>
+      <div class="week-grid">
+        <div class="card trend-col">
+          <h3><span class="trend landing">▲ 强落地趋势</span></h3>
+          <div class="sub">持续迭代 + 维护者接纳 + 有测试 + 进主干/next。重点盯，可参考进自己的设计。</div>
+          <div class="trend-item"><a href="#/story/lld-overlay">LLD overlay 强化</a><div class="why">已合入主线，下版本可用。行动项：安排固件链接脚本迁移验证。</div></div>
+        </div>
+        <div class="card trend-col">
+          <h3><span class="trend explore">◆ 探索性方向</span></h3>
+          <div class="sub">有原型、有人认真推，但硬障碍未解。启发设计，不能当成已定型的标准。</div>
+          <div class="trend-item"><a href="#/story/bpf-arena">BPF arena 共享内存</a><div class="why">v4 收敛中，「共享窗口 + 加载时验证」骨架可借鉴；非特权开放仍是悬念。</div></div>
+          <div class="trend-item"><a href="#/story/riscv-pmp">RISC-V PMP 任务隔离</a><div class="why">RFC 阶段，维护者三项硬质疑未解。但「静态为主、动态为辅」的折中与 RTOS MPU 管理同源。</div></div>
+          <div class="trend-item"><a href="#/story/clang-mmio">MMIO 顺序静态检查</a><div class="why">价值公认、误报率未定。可提前埋兼容标注。</div></div>
+        </div>
+        <div class="card trend-col">
+          <h3><span class="trend noisy">▾ 热闹但落地弱</span></h3>
+          <div class="sub">讨论多、版本多，但维护者冷淡或方向未收敛。知道就行，别当成短期现实。</div>
+          <div class="trend-item"><a href="#/story/scx-hybrid">sched_ext 混合架构控制</a><div class="why">v7 仍僵持，版本号不代表接近合入。学它的故障回退设计即可。</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="wk-pool" style="margin-top:26px">
+      <h2 id="wk-pool" style="font-size:16.5px;margin-bottom:4px"><span class="mark mono" style="font-size:11px;color:var(--rust)">03</span> 长线跟踪池</h2>
+      <p style="font-size:13px;color:var(--ink-2);margin-bottom:12px">跨周话题不被切成碎片：每期更新状态，钉住的主题强制跟踪，无论得分高低。</p>
+      ${WEEKLY.pool.map(p=>`
+        <div class="card pool-item">
+          <div class="ph"><a class="ptitle" href="#/story/${p.id}">${esc(p.title)}</a>${state.pinned.has(p.id)?`<span class="pin-flag" style="position:static">◈ 已钉住</span>`:""}</div>
+          <ul class="pool-timeline">
+            ${p.timeline.map(([w,t],i)=>`<li class="${i===p.timeline.length-1?"now":""}"><span class="wk">${w}</span><span>${esc(t)}</span></li>`).join("")}
+          </ul>
+        </div>`).join("")}
+    </section>
+
+    <section class="card section-block" aria-labelledby="wk-terms">
+      <h2 id="wk-terms"><span class="mark">04</span>本周术语更新</h2>
+      <div class="card-terms" style="margin-top:2px">${["arena","pmp","overlay","sched_ext"].map(id=>`<button class="term-chip" data-term="${id}" type="button">${esc(TERMS[id].name)}</button>`).join("")}</div>
+      <p style="font-size:12.5px;color:var(--ink-3);margin-top:10px">新增 3 条、补充新用法 1 条（overlay：补充压缩段语义）。老术语的新用法会在下次出现时自动备注。</p>
+    </section>
+
+    <div class="card" style="padding:14px 18px;font-size:13px;color:var(--ink-2)">
+      <b>本周对嵌入式工作的借鉴小结：</b>可借鉴 —— arena 的「共享窗口+加载时验证」骨架、sched_ext 的故障回退模式、LLD overlay 的 VMA 复用思路；不可照搬 —— 依赖完整验证器能力的安全论证、依赖 MMU 的地址固定、以服务器负载为默认假设的调度启发式。
+    </div>
+  </div>`;
+}
+
+/* ================================================================
+   视图：专题解读
+   ================================================================ */
+function topicReportHTML(query){
+  return `<article class="card topic-doc" aria-label="专题报告">
+    <div class="page-eyebrow">专题解读 · 生成于演示环境</div>
+    <h2>${esc(TOPIC_REPORT.title)}</h2>
+    <p style="font-size:12.5px;color:var(--ink-2);margin-top:6px">${esc(TOPIC_REPORT.period)}</p>
+    <h3>一、问题谱系：BPF 为什么需要新的内存模型</h3>
+    <p>三个月前 RFC 抛出时，争论还停留在“BPF 到底该不该表达复杂数据结构”。随着连接跟踪、拓扑感知调度等真实负载反复撞墙，社区共识逐步形成：map 语义是安全模型的基石，但它对指针结构的排斥已经成为表达力的天花板。arena 提案的真正意义不在于一块共享内存，而在于它迫使社区正面回答——BPF 的程序模型要从“事件处理器”走到哪一步。</p>
+    <h3>二、三个月的关键节点</h3>
+    <ul>
+      <li><b>9 月 · RFC：</b>固定虚拟地址方案提出，验证器作者第一时间质疑“跨域指针一致性无法静态证明”。</li>
+      <li><b>10 月 · v1–v2：</b>验证器方案两次大改；按 CPU 分区变体引入，并发写入争议降温。</li>
+      <li><b>11 月初 · v3：</b>技术可行性基本无争议，分歧收敛到唯一问题：是否对非特权 BPF 开放。</li>
+      <li><b>11 月中 · v4：</b>“首版仅特权 + 非特权后续独立评审”的折中成形，维护者方向性认可。</li>
+    </ul>
+    <h3>三、跨社区对照：这与 RTOS 沙盒是同构问题</h3>
+    <div class="compare-scroll"><table class="compare-table">
+      <thead><tr><th style="width:22%">维度</th><th>Linux BPF arena</th><th>RTOS / 裸机沙盒</th></tr></thead>
+      <tbody>
+        <tr><td>隔离基础</td><td>MMU 页表 + 固定虚拟地址</td><td>MPU 区域 / 静态内存池，表项稀缺</td></tr>
+        <tr><td>安全论证</td><td>验证器静态证明访问边界</td><td>加载时检查 + 运行时 MPU 兜底，验证目标必须简化</td></tr>
+        <tr><td>扩容能力</td><td>按需页式扩展</td><td>编译期定死，无法动态扩展</td></tr>
+        <tr><td>可借鉴处</td><td colspan="2">骨架同构——「共享窗口 + 加载时验证」可以直接搬进轻量 runtime；但开放范围必须与简化后的验证能力同步收紧</td></tr>
+      </tbody>
+    </table></div>
+    <h3>四、结论与行动建议</h3>
+    <p>这是一个<b>探索性方向、但骨架已经清晰</b>的案例。建议：跟踪 v5 是否维持“仅特权”收敛路线；在你的 rBPF runtime 里以静态内存池做一次最小验证（固定布局 + 加载时边界检查），验证“共享窗口”在无 MMU 环境下的实际开销。不要等待非特权开放的结果——那取决于完整验证器能力，小系统复制不了。</p>
+    <p style="font-size:12.5px;color:var(--ink-3);margin-top:14px">查询词：“${esc(query)}” · 原型说明：本报告为演示内容，真实产品中由 LangGraph 流水线基于归并线程生成，并附逐条原文回查链接。</p>
+  </article>`;
+}
+function viewTopic(){
+  const running=state.topicStatus==="running";
+  const done=state.topicStatus==="done";
+  const steps=["检索三个月内相关线程（bpf / linux-mm / clang BPF 后端）","按生命周期归并故事链","提取关键争论与阶段标记","生成跨社区对照与嵌入式意义"];
+  return `<div class="view">
+    <header class="page-head">
+      <div class="page-eyebrow">Deep Dive · 按需生成</div>
+      <h1 class="page-title" tabindex="-1">专题解读 · 啃硬骨头</h1>
+      <p class="page-desc">把一段时间、一个方向上的分散讨论收成一篇有脉络的深度解读。区别于日报周报：专题以问题为纲，不以时间为纲。</p>
+    </header>
+    <div class="card topic-gen">
+      <label for="topic-q">想啃哪个方向？</label>
+      <div class="topic-input-row">
+        <input id="topic-q" type="text" value="${esc(state.topicQuery||"近三个月上游关于 eBPF 隔离与内存模型的全部讨论")}" aria-describedby="topic-presets">
+        <button class="btn primary" id="topic-run" type="button" ${running?"disabled":""}>${running?'<span class="spin"></span>生成中…':"生成专题"}</button>
+      </div>
+      <div class="preset-row" id="topic-presets">
+        <span class="lbl">快捷方向：</span>
+        <button class="chip" type="button" data-preset="近三个月上游关于 eBPF 隔离与内存模型的全部讨论">eBPF 隔离模型</button>
+        <button class="chip" type="button" data-preset="RISC-V 内存保护（PMP/MPU）在上游的所有动向">RISC-V 内存保护</button>
+        <button class="chip" type="button" data-preset="LLD 对裸机嵌入式链接支持的演进">LLD 裸机链接</button>
+        <button class="chip" type="button" data-preset="Linux 动态加载保护模型 vs RTOS 沙盒的对比">跨社区对照</button>
+      </div>
+      ${running?`<ol class="gen-steps" aria-live="polite">${steps.map((t,i)=>{
+        const st=i<state.topicStep?"done":i===state.topicStep?"active":"";
+        const ico=i<state.topicStep?"✓":i===state.topicStep?"▸":"·";
+        return `<li class="${st}"><span class="st-ico">${ico}</span>${t}</li>`;
+      }).join("")}</ol>`:""}
+    </div>
+    <div id="topic-result">
+      ${done?topicReportHTML(state.topicQuery||"近三个月上游关于 eBPF 隔离与内存模型的全部讨论"):`<div class="card empty-state"><div class="big">还没有生成专题</div><p>输入方向或点一个快捷方向，系统会把散落的讨论收拢成一篇有脉络的解读。</p></div>`}
+    </div>
+  </div>`;
+}
+
+/* ================================================================
+   视图：术语库
+   ================================================================ */
+function viewTerms(){
+  const ids=Object.keys(TERMS).filter(id=>state.termDiff==="all"||String(TERMS[id].diff)===state.termDiff);
+  return `<div class="view view-wide">
+    <header class="page-head">
+      <div class="page-eyebrow">Terminology · 持续增长</div>
+      <h1 class="page-title" tabindex="-1">术语库 · 按底层视角拆解</h1>
+      <p class="page-desc">每个术语都带三层对照：Linux 里的意思、LLVM 里的意思、嵌入式/RTOS 里的等价物。高频陌生词由流水线自动提取，人工复核后入库。</p>
+    </header>
+    <div class="filterbar">
+      <div class="seg" role="group" aria-label="按难度过滤">
+        <button type="button" data-tdiff="all" aria-pressed="${state.termDiff==="all"}">全部</button>
+        <button type="button" data-tdiff="1" aria-pressed="${state.termDiff==="1"}">入门</button>
+        <button type="button" data-tdiff="2" aria-pressed="${state.termDiff==="2"}">中级</button>
+        <button type="button" data-tdiff="3" aria-pressed="${state.termDiff==="3"}">硬核底层</button>
+      </div>
+      <span style="font-size:12.5px;color:var(--ink-3)">${ids.length} 条</span>
+    </div>
+    <div class="term-grid">
+      ${ids.map(id=>{const t=TERMS[id];return `<button class="term-card" data-term="${id}" type="button" aria-haspopup="dialog">
+        <span class="tname">${esc(t.name)}<span class="tabbr">${esc(t.abbr)}</span><span class="diff d${t.diff}">${t.diffText}</span></span>
+        <span class="tdef">${esc(t.def)}</span>
+      </button>`}).join("")||`<div class="card empty-state" style="grid-column:1/-1"><div class="big">该难度下暂无术语</div></div>`}
+    </div>
+  </div>`;
+}
+
+/* ================================================================
+   视图：设置
+   ================================================================ */
+function srcGroupHTML(key, name, meta, subs){
+  const g=state.sources[key];
+  const subHtml=Object.entries(subs).map(([sk,cfg])=>{
+    const dis=!g.on;
+    return `<label class="subsrc" style="${dis?"opacity:.45":""}">
+      <span class="switch"><input type="checkbox" data-subsrc="${key}.${sk}" ${g.subs[sk]?"checked":""} ${dis?"disabled":""}><span class="sl"></span></span>
+      <span>${cfg[0]}<br><span class="ssub">${cfg[1]}</span></span>
+    </label>`;
+  }).join("");
+  return `<div class="src-group">
+    <div class="src-master">
+      <span class="switch"><input type="checkbox" data-srcmaster="${key}" ${g.on?"checked":""}><span class="sl"></span></span>
+      <span class="sname">${name}</span><span class="smeta">${meta}</span>
+    </div>
+    <div class="subsrc-list">${subHtml}</div>
+  </div>`;
+}
+const SUBS={
+  linux:{bpf:["eBPF / 网络","bpf@vger"],riscv:["RISC-V","linux-riscv"],mm:["内存管理","linux-mm"],sched:["调度 / 锁","lkml.sched"],security:["安全 / 隔离","linux-security"],drivers:["驱动模型","driver-core"],baremetal:["裸机 / 嵌入式改动","cross-subsys"]},
+  llvm:{llvmdev:["LLVM 核心","llvm-dev"],clangdev:["Clang 前端","clang-dev"],lld:["LLD 链接器","lld"],riscvbe:["RISC-V 后端","llvm-riscv"],baremetal:["裸机目标 / 工具链","cross-compile"]}
+};
+const WEIGHTS=[
+  ["eBPF",9,10],["RISC-V",9,10],["内存管理",8,8],["链接器 LLD",8,10],["静态分析",6,8],["调度 / 锁",5,5],["桌面驱动清理",2,2]
+];
+function viewSettings(){
+  return `<div class="view">
+    <header class="page-head">
+      <div class="page-eyebrow">Configuration · 软配置，不写死</div>
+      <h1 class="page-title" tabindex="-1">源与权重设置</h1>
+      <p class="page-desc">所有业务规则跑在同一套流水线上；每个源只贡献自己的归档入口、领域词汇和打分偏好。新增社区 = 新增源插件。</p>
+    </header>
+
+    <section class="card set-section" aria-labelledby="set-key">
+      <h2 id="set-key">模型 API 配置</h2>
+      <p class="hint">密钥仅在服务端保存并用于调用分析模型；这里只回显配置状态，永不回显明文。分析失败的线程会保留数据，更新密钥后可直接重试。</p>
+      <div id="key-status">${state.keyConfigured
+        ?`<div class="field-ok">✓ 已配置（${esc(state.keyMask)}）· 分析流水线可用</div>`
+        :`<div class="field-err">⚠ 未配置 —— 采集照常进行，但分析流水线无法运行（日报中有 1 条线程待分析）</div>`}</div>
+      <form id="key-form" novalidate style="margin-top:12px">
+        <div class="key-row">
+          <div class="key-field">
+            <label for="key-input">API key</label>
+            <input id="key-input" type="password" autocomplete="off" placeholder="sk-…" aria-describedby="key-err">
+          </div>
+          <div class="key-field" style="max-width:200px">
+            <label for="key-model">分析模型</label>
+            <select id="key-model"><option>claude-sonnet-4.5</option><option>gpt-5.1</option><option>deepseek-v3.2</option><option>自定义端点…</option></select>
+          </div>
+          <button class="btn primary" type="submit" id="key-save">保存并验证</button>
+        </div>
+        <div id="key-err" role="alert"></div>
+      </form>
+    </section>
+
+    <section class="card set-section" aria-labelledby="set-src">
+      <h2 id="set-src">源插件与子源</h2>
+      <p class="hint">主开关关闭时其子源整体停用。第二期源已登记在册但适配器未接入——这是插件化边界的真实样子，不是遗漏。</p>
+      ${srcGroupHTML("linux","Linux 内核","主列表 + 子系统独立列表 · 一期",SUBS.linux)}
+      ${srcGroupHTML("llvm","LLVM / Clang","llvm-dev · clang-dev · lld · 后端 · 一期",SUBS.llvm)}
+      ${[["QEMU","qemu-devel / qemu-riscv"],["U-Boot","u-boot@lists.denx.de"],["Zephyr RTOS","devel@lists.zephyrproject.org"],["Apache NuttX","dev@nuttx.apache.org"],["RISC-V 软件生态","sw-dev@groups.riscv.org"]].map(([n,m])=>`
+        <div class="phase2-row">
+          <span class="switch"><input type="checkbox" disabled title="二期接入：适配器未实现"><span class="sl"></span></span>
+          <span class="p2name">${n}</span><span class="badge-soon">二期</span>
+          <span class="p2note mono">${m} · 适配器未接入，登记后可复用同一流水线</span>
+        </div>`).join("")}
+    </section>
+
+    <section class="card set-section" aria-labelledby="set-weight">
+      <h2 id="set-weight">兴趣权重表</h2>
+      <p class="hint">「嵌入式相关性」是独立旋钮：同样是内核改动，服务器内存优化与 PMP/沙盒/加载模型对你的价值完全不同。调整即时生效于后续打分。</p>
+      <div style="overflow-x:auto">
+      <table class="weight-table">
+        <thead><tr><th>标签</th><th>基础分（0–10）</th><th>嵌入式相关性（0–10）</th></tr></thead>
+        <tbody>
+          ${WEIGHTS.map(([t,b,e])=>`<tr>
+            <td class="wtag">${t}</td>
+            <td><input type="range" min="0" max="10" value="${b}" data-w="${t}.base" aria-label="${t} 基础分"> <span class="wval num">${b}</span></td>
+            <td><input type="range" min="0" max="10" value="${e}" data-w="${t}.emb" aria-label="${t} 嵌入式相关性"> <span class="wval num emb">${e}</span></td>
+          </tr>`).join("")}
+        </tbody>
+      </table></div>
+      <div class="form-actions"><button class="btn primary small" id="w-save" type="button">保存权重</button><span style="font-size:12.5px;color:var(--ink-3)">原型中权重影响演示排序，真实产品中进入打分模型重算</span></div>
+    </section>
+
+    <section class="card set-section" aria-labelledby="set-out">
+      <h2 id="set-out">输出偏好</h2>
+      <div class="radio-line"><span class="rlabel">日报篇幅</span><label><input type="radio" name="r-daily"> 轻量版</label><label><input type="radio" name="r-daily" checked> 正常版</label></div>
+      <div class="radio-line"><span class="rlabel">周报视角</span><label><input type="radio" name="r-weekly"> 偏上游原味</label><label><input type="radio" name="r-weekly" checked> 强制翻译成固件视角</label></div>
+      <div class="radio-line"><span class="rlabel">讲解深度</span><label><input type="radio" name="r-depth"> 快速解释</label><label><input type="radio" name="r-depth" checked> 往底层深挖：带类比和 trade-off</label></div>
+      <div class="form-actions"><button class="btn primary small" id="pref-save" type="button">保存偏好</button></div>
+    </section>
+
+    <section class="card set-section" aria-labelledby="set-pin">
+      <h2 id="set-pin">跟踪白名单 · 长线跟踪池</h2>
+      <p class="hint">钉住的主题强制持续跟踪，无论原始得分高低——适合「动态加载、沙盒、可剪裁 runtime」这类你长期盯的方向。</p>
+      <div id="pin-list">
+        ${[...state.pinned].map(id=>{const s=STORIES.find(x=>x.id===id);return s?`<div class="whitelist-item"><span class="pin-flag" style="position:static">◈</span><span class="wt">${esc(s.subject.length>70?s.subject.slice(0,70)+"…":s.subject)}</span><button class="btn small ghost" data-unpin="${id}" type="button" style="margin-left:auto">移出</button></div>`:""}).join("")||`<p style="font-size:13px;color:var(--ink-3)">暂无钉住的主题。在故事详情页点「钉入长线跟踪池」。</p>`}
+      </div>
+    </section>
+  </div>`;
+}
+
+/* ================================================================
+   路由与渲染
+   ================================================================ */
+const routes={
+  daily:{fn:viewDaily,title:"日报"},
+  weekly:{fn:viewWeekly,title:"周报"},
+  topic:{fn:viewTopic,title:"专题"},
+  terms:{fn:viewTerms,title:"术语库"},
+  settings:{fn:viewSettings,title:"设置"}
+};
+function render(){
+  const hash=location.hash.replace(/^#\/?/,"");
+  const [name,param]=hash.split("/");
+  const main=$("#view");
+  let html,focusSel="h1";
+  if(name==="story"&&param){ html=viewStory(param); focusSel=".subject"; }
+  else{ const r=routes[name]||routes.daily; html=r.fn(); }
+  main.innerHTML=html;
+  $$(".nav-link").forEach(a=>{
+    const match=a.dataset.route===(routes[name]?name:"daily")||(name==="story"&&a.dataset.route==="daily");
+    if(match) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current");
+  });
+  const h=main.querySelector(focusSel);
+  if(h){ if(!h.hasAttribute("tabindex")) h.setAttribute("tabindex","-1"); h.focus({preventScroll:true}); }
+  window.scrollTo(0,0);
+  wireView(name,param);
+}
+window.addEventListener("hashchange",render);
+
+function wireView(name,param){
+  /* 日报过滤 */
+  $$("[data-fsrc]").forEach(b=>b.addEventListener("click",()=>{state.filter.src=b.dataset.fsrc;render();}));
+  const fe=$("#f-emb"); if(fe) fe.addEventListener("change",()=>{state.filter.embOnly=fe.checked;render();});
+  /* 重试分析 */
+  $$("[data-retry]").forEach(b=>b.addEventListener("click",()=>{
+    const id=b.dataset.retry;
+    if(!state.keyConfigured){
+      toast("分析失败：模型 API key 未配置。请到「源与权重设置」完成配置后重试。",true);
+      return;
+    }
+    state.analysis[id]="loading"; render();
+    setTimeout(()=>{
+      state.analysis[id]="done";
+      render();
+      toast("分析完成：sched_ext 混合架构线程已生成故事，标记为「热闹但落地弱」。");
+    },2600);
+  }));
+  /* 钉住 / 移出 */
+  const pinBtn=$("#pin-btn");
+  if(pinBtn) pinBtn.addEventListener("click",()=>{
+    const id=param;
+    if(state.pinned.has(id)){ state.pinned.delete(id); toast("已移出长线跟踪池。"); }
+    else{ state.pinned.add(id); toast("已钉入长线跟踪池：后续周报将持续更新其状态，无论得分高低。"); }
+    render();
+  });
+  $$("[data-unpin]").forEach(b=>b.addEventListener("click",()=>{
+    state.pinned.delete(b.dataset.unpin); render(); toast("已移出长线跟踪池。");
+  }));
+  /* 专题生成 */
+  const runBtn=$("#topic-run");
+  if(runBtn) runBtn.addEventListener("click",()=>{
+    const q=$("#topic-q").value.trim();
+    if(!q){ toast("请先输入想深挖的方向。",true); $("#topic-q").focus(); return; }
+    state.topicQuery=q; state.topicStatus="running"; state.topicStep=0; render();
+    const iv=setInterval(()=>{
+      state.topicStep++;
+      if(state.topicStep>=4){
+        clearInterval(iv);
+        state.topicStatus="done"; render();
+        toast("专题已生成。");
+        const res=$("#topic-result h2"); if(res){res.setAttribute("tabindex","-1");res.focus();}
+      } else render();
+    },750);
+  });
+  $$("[data-preset]").forEach(b=>b.addEventListener("click",()=>{
+    const inp=$("#topic-q"); if(inp){inp.value=b.dataset.preset;inp.focus();}
+  }));
+  /* 术语过滤 */
+  $$("[data-tdiff]").forEach(b=>b.addEventListener("click",()=>{state.termDiff=b.dataset.tdiff;render();}));
+  /* 设置：源开关 */
+  $$("[data-srcmaster]").forEach(sw=>sw.addEventListener("change",()=>{
+    const key=sw.dataset.srcmaster;
+    state.sources[key].on=sw.checked; render();
+    toast(sw.checked?`${key==="linux"?"Linux 内核":"LLVM / Clang"} 源已启用，采集将在下个周期恢复。`:`${key==="linux"?"Linux 内核":"LLVM / Clang"} 源已停用：历史数据保留，采集暂停。`);
+  }));
+  $$("[data-subsrc]").forEach(sw=>sw.addEventListener("change",()=>{
+    const [key,sk]=sw.dataset.subsrc.split(".");
+    state.sources[key].subs[sk]=sw.checked;
+    const label=SUBS[key][sk][0];
+    toast(sw.checked?`子源「${label}」已启用，明日日报将包含其线程。`:`子源「${label}」已停用。`);
+  }));
+  /* 权重滑条即时数值 */
+  $$("input[type=range][data-w]").forEach(r=>r.addEventListener("input",()=>{
+    r.parentElement.querySelector(".wval").textContent=r.value;
+  }));
+  const wsave=$("#w-save"); if(wsave) wsave.addEventListener("click",()=>toast("权重已保存：后续打分与日报排序将按新表重算。"));
+  const psave=$("#pref-save"); if(psave) psave.addEventListener("click",()=>toast("输出偏好已保存。"));
+  /* API key 表单 */
+  const kf=$("#key-form");
+  if(kf) kf.addEventListener("submit",e=>{
+    e.preventDefault();
+    const inp=$("#key-input"), err=$("#key-err"), btn=$("#key-save");
+    const v=inp.value.trim();
+    if(!v){ err.innerHTML=`<div class="field-err">✕ API key 不能为空。粘贴你的模型服务密钥后再保存。</div>`; inp.focus(); return; }
+    if(v.length<8){ err.innerHTML=`<div class="field-err">✕ key 长度异常（少于 8 位）——请确认复制完整，通常以 sk- 开头。</div>`; inp.focus(); return; }
+    err.innerHTML="";
+    btn.disabled=true; btn.innerHTML='<span class="spin"></span>验证中…';
+    setTimeout(()=>{
+      state.keyConfigured=true;
+      state.keyMask="sk-••••"+v.slice(-4);
+      updateKeyPill();
+      render();
+      toast("API key 已保存并验证通过。日报中待分析的线程现在可以重试了。");
+    },1400);
+  });
+}
+
+/* ================================================================
+   主题 & 全局
+   ================================================================ */
+function updateKeyPill(){
+  const pill=$("#key-pill");
+  pill.classList.toggle("ok",state.keyConfigured);
+  $("#key-pill-text").textContent=state.keyConfigured?`模型已配置 ${state.keyMask}`:"模型 key 未配置";
+}
+function applyTheme(t){
+  if(t){ document.documentElement.dataset.theme=t; }
+  else{ document.documentElement.removeAttribute("data-theme"); }
+  const dark=t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches);
+  $("#theme-text").textContent=dark?"深色":"浅色";
+}
+$("#theme-btn").addEventListener("click",()=>{
+  const cur=document.documentElement.dataset.theme;
+  const dark=cur==="dark"||(!cur&&matchMedia("(prefers-color-scheme: dark)").matches);
+  applyTheme(dark?"light":"dark");
+});
+applyTheme(null);
+updateKeyPill();
+if(!location.hash) location.hash="#/daily";
+render();
+</script>
+</body>
+</html>

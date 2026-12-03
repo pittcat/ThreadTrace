@@ -1,0 +1,6 @@
+default_model: "MiniMax-M3.1-Flash"
+default_base_url: "https://api.minimaxi.com/anthropic"
+api_key_env: "TT_MODEL_API_KEY"
+base_url_env: "TT_MODEL_BASE_URL"
+name_env: "TT_MODEL_NAME"
+max_tokens: 8192

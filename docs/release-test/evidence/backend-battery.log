@@ -1,0 +1,15 @@
+=== 1. pytest 全量 ===
+57 passed in 2.57s
+=== 2. 浏览器 e2e（已有 playwright 套件，单列） ===
+26 passed in 112.09s (0:01:52)
+=== 3. CQ 评估 ===
+  },
+  "details": []
+}
+=== 4. 空库迁移验证 ===
+空库迁移: 15 张表
+降级: ok
+再升级: ok（UT-01 往返）
+=== 5. 前端 tsc + 构建 ===
+tsc: 0 errors
+✓ built in 359ms

@@ -1,0 +1,12 @@
+From: dev2@example.com
+To: riscv@lists.infradead.org
+Subject: [PATCH v2 2/2] bpf: verifier selftest for edge case
+Message-ID: <l6-v2-p2@example.com>
+Date: Mon, 10 Nov 2025 09:01:00 +0000
+In-Reply-To: <l6-v2-p1@example.com>
+References: <l6-v2-p1@example.com>
+Content-Type: text/plain; charset=utf-8
+
+v2 patch 2/2 with selftest
+
+Signed-off-by: Dev2 <dev2@example.com>

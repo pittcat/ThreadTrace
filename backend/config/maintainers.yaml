@@ -1,0 +1,17 @@
+# 维护者名单（AR-08）：态度识别只信配置内身份，不靠模型猜
+# 数据来源 = 各子系统 MAINTAINERS 文件/社区公开信息；一期种子集，可按需扩充
+linux:bpf:
+  - alexei.starovoitov@gmail.com   # Alexei Starovoitov
+  - daniel@iogearbox.net           # Daniel Borkmann
+linux:riscv:
+  - palmer@dabbelt.com             # Palmer Dabbelt
+  - paul.walmsley@sifive.com       # Paul Walmsley
+linux:mm:
+  - akpm@linux-foundation.org      # Andrew Morton
+linux:sched:
+  - mingo@kernel.org               # Ingo Molnar
+  - peterz@infradead.org           # Peter Zijlstra
+linux:baremetal: []
+llvm:project: []
+llvm:clang-frontend: []
+llvm:backend: []

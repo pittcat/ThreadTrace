@@ -1,0 +1,12 @@
+From: dev2@example.com
+To: riscv@lists.infradead.org
+Subject: [PATCH 1/2] bpf: fix verifier edge case
+Message-ID: <l6-v1-p1@example.com>
+Date: Sun, 09 Nov 2025 09:00:00 +0000
+In-Reply-To: 
+References: 
+Content-Type: text/plain; charset=utf-8
+
+v1 patch 1/2
+
+Signed-off-by: Dev2 <dev2@example.com>

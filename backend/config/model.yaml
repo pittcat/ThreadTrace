@@ -1,0 +1,14 @@
+# 模型接入配置 —— 只声明环境变量名与非敏感默认值，密钥永不进此文件（§2.6）
+# 参考 market_signal_hub config/daily_report_config.yaml 模式
+api_key_env: TT_MODEL_API_KEY
+base_url_env: TT_MODEL_BASE_URL
+name_env: TT_MODEL_NAME
+# Anthropic 兼容端点优先（实测可用通路 = MiniMax）
+default_base_url: https://api.minimaxi.com/anthropic
+default_model: MiniMax-M2
+# effort 阶梯: 正确性要求（AR-12），MiniMax 端点强制 adaptive thinking 且忽略 budget_tokens，
+# 不设 effort 会思考膨胀吃光 max_tokens 导致空输出
+effort_ladder: [high, medium, low]
+max_tokens: 8192
+backoff_seconds: [10, 30]
+backoff_cap_seconds: 120
