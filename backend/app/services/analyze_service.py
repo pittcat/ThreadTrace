@@ -32,7 +32,8 @@ def make_client(db: Session) -> LLMClient | None:
     )
 
 
-def analyze_thread_by_id(db: Session, thread_id: int, client: LLMClient | None = None) -> Story:
+def analyze_thread_by_id(db: Session, thread_id: int, client: LLMClient | None = None,
+                         bypass_noise_gate: bool = False) -> Story:
     thread = db.get(Thread, thread_id)
     if thread is None:
         raise ValueError("thread not found")
@@ -47,6 +48,6 @@ def analyze_thread_by_id(db: Session, thread_id: int, client: LLMClient | None =
         thread.status = "failed"
         db.commit()
         return story
-    story = analyze_thread(db, thread, client)
+    story = analyze_thread(db, thread, client, bypass_noise_gate=bypass_noise_gate)
     db.commit()
     return story

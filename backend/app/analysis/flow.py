@@ -151,6 +151,7 @@ class AnalysisState(TypedDict, total=False):
     valid_ids: list[str]
     skipped: bool
     skip_reason: str
+    bypass_noise_gate: bool
     llm_content: str
     payload: dict
     warnings: list[str]
@@ -173,6 +174,8 @@ def build_graph(db: Session, client: LLMClient, sleep_fn=None):
         if state.get("error_class"):
             return {}
         thread = db.get(Thread, state["thread_id"])
+        if state.get("bypass_noise_gate"):
+            return {}  # 用户显式触发（手动分析/重试）：成本控制让位于明确意图
         if thread.status == "filtered" and not thread.whitelist_boost:
             return {"skipped": True, "skip_reason": "noise_filtered",
                     "fail_reason": "noise_filtered"}
@@ -284,7 +287,7 @@ def build_graph(db: Session, client: LLMClient, sleep_fn=None):
 # ---------------- 主入口 ----------------
 
 def analyze_thread(db: Session, thread: Thread, client: LLMClient,
-                   sleep_fn=None) -> Story:
+                   sleep_fn=None, bypass_noise_gate: bool = False) -> Story:
     """分析单线程。幂等：同输入已成功则复用（UT-09）；失败可重试不重复。
 
     写库与 run 状态同事务（AR-06a）：调用方负责 commit。
@@ -317,6 +320,7 @@ def analyze_thread(db: Session, thread: Thread, client: LLMClient,
         graph = build_graph(db, client, sleep_fn=sleep_fn)
         final = graph.invoke({
             "thread_id": thread.id, "story_id": story.id, "run_id": run.id,
+            "bypass_noise_gate": bypass_noise_gate,
         })
 
         story = db.scalar(select(Story).where(Story.thread_id == thread.id))

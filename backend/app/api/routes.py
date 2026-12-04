@@ -317,7 +317,7 @@ def trigger_analyze(thread_id: int, db: Session = Depends(get_db)):
     thread = db.get(Thread, thread_id)
     if not thread:
         raise HTTPException(404, "thread not found")
-    story = analyze_thread_by_id(db, thread_id)
+    story = analyze_thread_by_id(db, thread_id, bypass_noise_gate=True)  # 手动触发=用户明确同意消耗
     return {"story_id": story.id, "status": story.status, "fail_reason": story.fail_reason}
 
 
@@ -328,7 +328,7 @@ def retry_story(story_id: int, db: Session = Depends(get_db)):
     if not story:
         raise HTTPException(404, "story not found")
     from app.services.analyze_service import analyze_thread_by_id
-    story = analyze_thread_by_id(db, story.thread_id)
+    story = analyze_thread_by_id(db, story.thread_id, bypass_noise_gate=True)
     return {"story_id": story.id, "status": story.status, "fail_reason": story.fail_reason}
 
 

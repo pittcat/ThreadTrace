@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import AppSetting, NoiseEntry, PatchSeries, RawMessage, Thread
+from app.db.models import AppSetting, NoiseEntry, PatchSeries, Pin, RawMessage, Thread
 from app.scoring.engine import (classify_lifecycle, classify_noise, classify_trend,
                                 detect_signals, embedded_relevance_weighted,
                                 base_score, maintainer_emails, match_domain_tags,
@@ -107,7 +107,9 @@ def rescore_thread(db: Session, thread: Thread, weights: dict) -> Thread:
         threshold=weights.get("noise_threshold", 0.5),
         min_base=weights.get("min_base_score", 0.5))
     existing = db.scalar(select(NoiseEntry).where(NoiseEntry.thread_id == thread.id))
-    if rule and not thread.whitelist_boost:
+    # REQ-D4：钉住线程持久豁免降噪——否则下次重算会把一次性救援打回 filtered
+    pinned = db.scalar(select(Pin.id).where(Pin.thread_id == thread.id).limit(1)) is not None
+    if rule and not thread.whitelist_boost and not pinned:
         thread.noise_score = 1.0 if rule != "below_threshold" else 0.6
         thread.status = "filtered" if thread.status in ("pending", "filtered") else thread.status
         if existing is None:
