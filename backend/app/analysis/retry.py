@@ -20,14 +20,15 @@ logger = logging.getLogger(__name__)
 EFFORT_LADDER = ["high", "medium", "low"]
 BACKOFF_SECONDS = [10, 30]
 BACKOFF_CAP = 120
-OUTPUT_FAILURES = {"empty_output", "thinking_overrun", "truncated"}
+OUTPUT_FAILURES = {"empty_output", "thinking_overrun", "truncated", "parse_error"}
 
 
 def run_with_retry(db: Session, client: LLMClient, system: str, user: str,
                    thread_id: int, story_id: int | None = None,
                    run_id: int | None = None,
                    backoff: list[int] | None = None,
-                   sleep_fn=time.sleep) -> tuple[CallResult, list[AnalysisAttempt]]:
+                   sleep_fn=time.sleep,
+                   output_validator=None) -> tuple[CallResult, list[AnalysisAttempt]]:
     """执行带重试的调用。返回 (最终结果, 全部 attempt)。
 
     测试注入 sleep_fn 与假 client 实现 RP 回放。
@@ -43,6 +44,13 @@ def run_with_retry(db: Session, client: LLMClient, system: str, user: str,
         start = time.monotonic()
         result = client.call(system, user, effort=effort)
         duration_ms = int((time.monotonic() - start) * 1000)
+        if result.ok and output_validator is not None:
+            try:
+                output_validator(result.content)
+            except Exception as exc:  # 输出 schema 失败：按 parse_error 进降档重试
+                result.status = "parse_error"
+                result.error_class = "parse_error"
+                result.error_message = str(exc)[:500]
         attempt = AnalysisAttempt(
             thread_id=thread_id, story_id=story_id, run_id=run_id,
             attempt_no=len(attempts) + 1, effort=effort,

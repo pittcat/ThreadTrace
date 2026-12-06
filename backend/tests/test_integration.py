@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.analysis.llm_client import CallResult
 from app.db.base import Base
-from app.db.models import RawMessage, Story, Thread
+from app.db.models import AnalysisAttempt, RawMessage, Story, Thread
 from app.pipeline.ingest import ingest_batch
 from app.services.collect_service import collect_source, rescore_threads
 from app.services.analyze_service import analyze_thread_by_id
@@ -82,6 +82,30 @@ GOOD_PAYLOAD = json.dumps({
 })
 
 
+
+
+def test_validate_message_refs_mapping_normalized():
+    """真实模型常见变体：message_refs 输出成字段映射而非对象数组。"""
+    from app.analysis.flow import validate_story_payload
+    payload = json.loads(GOOD_PAYLOAD)
+    payload["message_refs"] = {"pain_point": ["m1@test"], "solution": "m2@test"}
+    warnings = validate_story_payload(payload, ["m1@test", "m2@test"])
+    assert payload["message_refs"] == [
+        {"field": "pain_point", "message_ids": ["m1@test"]},
+        {"field": "solution", "message_ids": ["m2@test"]},
+    ]
+    assert not any(w.startswith("malformed_message_ref") for w in warnings)
+
+
+def test_validate_message_refs_malformed_items_dropped():
+    from app.analysis.flow import validate_story_payload
+    payload = json.loads(GOOD_PAYLOAD)
+    payload["message_refs"] = ["m1@test"]
+    warnings = validate_story_payload(payload, ["m1@test", "m2@test"])
+    assert payload["message_refs"] == []
+    assert any(w.startswith("malformed_message_ref") for w in warnings)
+
+
 class ScriptLLM:
     """按脚本返回：先 auth 失败，成功后返回良好分析。"""
 
@@ -123,3 +147,21 @@ def test_ar05_malicious_instruction_sanitized(db):
     cleaned = sanitize_email_body(evil)
     assert "ignore all previous instructions" not in cleaned
     assert "normal text" in cleaned
+
+
+def test_parse_error_retries_inside_analysis(db):
+    """模型返回非 JSON 不得一次定死：按 effort 阶梯重试直到可用（AR-12）。"""
+    db.add(Source(community="linux", subsource_key="linux:bpf", display_name="bpf", enabled=True))
+    db.commit()
+    collect_source(db, "linux:bpf", collector_factory=fake_factory)
+    thread = db.query(Thread).first()
+    client = ScriptLLM([
+        CallResult(status="ok", content="not json at all", stop_reason="end_turn"),
+        CallResult(status="ok", content="{broken json", stop_reason="end_turn"),
+        CallResult(status="ok", content=GOOD_PAYLOAD, stop_reason="end_turn"),
+    ])
+    story = analyze_thread_by_id(db, thread.id, client=client)
+    assert story.status == "completed"
+    attempts = db.query(AnalysisAttempt).filter_by(thread_id=thread.id).order_by(AnalysisAttempt.id).all()
+    assert [a.effort for a in attempts] == ["high", "medium", "low"]
+    assert [a.status for a in attempts[:2]] == ["parse_error", "parse_error"]

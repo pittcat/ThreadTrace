@@ -3,7 +3,8 @@
 - anthropic SDK + base_url 覆盖直连 MiniMax Anthropic 兼容端点
 - SDK max_retries=0 —— 禁止 SDK 隐式重试，重试集中编排（UT-12）
 - MiniMax 强制 adaptive thinking 且忽略 budget_tokens：
-  不设 effort → 思考膨胀吃光 max_tokens → 空输出。effort 阶梯是正确性要求（AR-12）。
+  必须用 output_config.effort 控制思考深度；不指定/走错字段会让思考膨胀
+  吃光 max_tokens → 空输出。effort 阶梯是正确性要求（AR-12）。
 
 错误分类法：
 - auth_config / bad_request: 不重试，直接失败
@@ -41,7 +42,7 @@ class CallResult:
     @property
     def retriable(self) -> bool:
         return self.error_class in TRANSIENT_CLASSES or self.status in {
-            "empty_output", "thinking_overrun", "truncated"}
+            "empty_output", "thinking_overrun", "truncated", "parse_error"}
 
 
 def classify_error(exc: Exception) -> str:
@@ -77,6 +78,11 @@ def classify_output(content: str, stop_reason: str, thinking_tokens: int,
                     output_tokens: int, max_tokens: int) -> str:
     """输出侧分类（AR-12/UT-12）。空内容不得标记成功。"""
     if not content.strip():
+        # max_tokens 下没有任何正文，说明生成预算被非正文块（在强制
+        # adaptive thinking 的端点上即思考块）耗尽；供应商不一定可靠地
+        # 上报 thinking_tokens，因此不能只依赖该字段识别。
+        if stop_reason == "max_tokens":
+            return "thinking_overrun"
         if thinking_tokens > 0 and output_tokens >= max_tokens - 1:
             return "thinking_overrun"
         return "empty_output"
@@ -85,12 +91,31 @@ def classify_output(content: str, stop_reason: str, thinking_tokens: int,
     return "ok"
 
 
+def _value(obj, key: str, default=None):
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def supports_adaptive_effort(model: str, base_url: str) -> bool:
+    """是否可安全发送 adaptive thinking + output_config.effort。
+
+    MiniMax M3.x 端点强制/接受该契约；claude-haiku-4-5 等 legacy
+    extended-thinking 模型会拒绝 adaptive，因此不能无差别发送。
+    """
+    endpoint = f"{model} {base_url}".lower()
+    return "minimax" in endpoint
+
+
 class LLMClient:
     """单次调用封装。重试不在这里——编排层（retry.py）负责。"""
 
     def __init__(self, api_key: str, base_url: str = "", model: str = "",
                  max_tokens: int = 8192, client=None):
         self.model = model
+        self.base_url = base_url
         self.max_tokens = max_tokens
         self.client = client or anthropic.Anthropic(
             api_key=api_key,
@@ -106,9 +131,12 @@ class LLMClient:
             "system": system,
             "messages": [{"role": "user", "content": user}],
         }
-        # effort 控制思考预算——MiniMax 兼容端点的正确性开关
-        if effort:
-            kwargs["extra_headers"] = {"x-effort": effort}
+        # effort 控制思考预算——MiniMax 兼容端点的正确性开关。
+        # 注意不是 x-effort 头：该自定义头会被端点静默忽略，必须把
+        # adaptive thinking 与 output_config.effort 放进请求体。
+        if effort and supports_adaptive_effort(self.model, self.base_url):
+            kwargs["thinking"] = {"type": "adaptive"}
+            kwargs["output_config"] = {"effort": effort}
         try:
             resp = self.client.messages.create(**kwargs)
         except Exception as exc:
@@ -121,13 +149,17 @@ class LLMClient:
         result.stop_reason = getattr(resp, "stop_reason", "") or ""
         usage = getattr(resp, "usage", None)
         if usage:
-            result.input_tokens = getattr(usage, "input_tokens", 0) or 0
-            result.output_tokens = getattr(usage, "output_tokens", 0) or 0
-            result.thinking_tokens = getattr(usage, "thinking_tokens", 0) or 0
+            result.input_tokens = _value(usage, "input_tokens", 0) or 0
+            result.output_tokens = _value(usage, "output_tokens", 0) or 0
+            details = _value(usage, "output_tokens_details")
+            result.thinking_tokens = (
+                _value(details, "thinking_tokens", 0)
+                or _value(usage, "thinking_tokens", 0) or 0
+            )
         texts = []
-        for block in getattr(resp, "content", []) or []:
-            if getattr(block, "type", "") == "text":
-                texts.append(block.text)
+        for block in _value(resp, "content", []) or []:
+            if _value(block, "type", "") == "text":
+                texts.append(_value(block, "text", "") or "")
         result.content = "\n".join(texts)
         result.status = classify_output(
             result.content, result.stop_reason, result.thinking_tokens,

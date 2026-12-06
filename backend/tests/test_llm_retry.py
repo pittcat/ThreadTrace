@@ -1,4 +1,6 @@
 """UT-12: 错误分类、禁隐式重试、effort 降档、attempt 落库。"""
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -85,9 +87,52 @@ def test_transient_backoff_bounded(db):
 
 def test_classify_output_empty_not_ok():
     assert classify_output("", "end_turn", 0, 10, 8192) == "empty_output"
+    assert classify_output("", "max_tokens", 0, 8192, 8192) == "thinking_overrun"
     assert classify_output("", "max_tokens", 4000, 8192, 8192) == "thinking_overrun"
     assert classify_output("text", "max_tokens", 0, 8192, 8192) == "truncated"
     assert classify_output("text", "end_turn", 0, 100, 8192) == "ok"
+
+
+def _fake_anthropic_client():
+    class FakeMessages:
+        def __init__(self):
+            self.kwargs = None
+
+        def create(self, **kwargs):
+            self.kwargs = kwargs
+            usage = SimpleNamespace(
+                input_tokens=10, output_tokens=20,
+                output_tokens_details=SimpleNamespace(thinking_tokens=7),
+            )
+            return SimpleNamespace(
+                id="req-1", stop_reason="end_turn", usage=usage,
+                content=[SimpleNamespace(type="text", text="{}")],
+            )
+
+    return SimpleNamespace(messages=FakeMessages())
+
+
+def test_minimax_effort_uses_adaptive_thinking_output_config():
+    fake = _fake_anthropic_client()
+    client = LLMClient(api_key="k", model="MiniMax-M3.1-Flash",
+                       base_url="https://api.minimaxi.com/anthropic", client=fake)
+    result = client.call("s", "u", effort="low")
+    assert result.ok
+    kwargs = fake.messages.kwargs
+    assert kwargs["thinking"] == {"type": "adaptive"}
+    assert kwargs["output_config"] == {"effort": "low"}
+    assert "x-effort" not in (kwargs.get("extra_headers") or {})
+    assert result.thinking_tokens == 7
+
+
+def test_legacy_claude_does_not_send_adaptive_controls():
+    fake = _fake_anthropic_client()
+    client = LLMClient(api_key="k", model="claude-haiku-4-5", client=fake)
+    result = client.call("s", "u", effort="low")
+    assert result.ok
+    kwargs = fake.messages.kwargs
+    assert "thinking" not in kwargs
+    assert "output_config" not in kwargs
 
 
 def test_sdk_max_retries_zero():

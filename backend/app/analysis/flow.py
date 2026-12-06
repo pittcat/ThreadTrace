@@ -109,15 +109,79 @@ def extract_json(text: str) -> dict:
         raise AnalysisError(f"invalid_json: {exc}")
 
 
+def _string_list(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, str)]
+
+
+def _normalize_payload_shapes(payload: dict) -> list[str]:
+    """规整真实模型的常见 schema 变体；不可辨认的可选字段降级丢弃。
+
+    核心字段仍由 validate_story_payload 硬校验；这里处理的是 provenance/
+    terms/positions 等附属结构，避免一个字符串类型偏差让整单分析崩溃。
+    """
+    warnings = []
+
+    raw_refs = payload.get("message_refs", [])
+    if isinstance(raw_refs, dict):
+        ref_items = [{"field": field, "message_ids": ids}
+                     for field, ids in raw_refs.items()]
+    elif isinstance(raw_refs, list):
+        ref_items = raw_refs
+    else:
+        ref_items = []
+        if raw_refs:
+            warnings.append(f"malformed_message_ref:{type(raw_refs).__name__}")
+    refs = []
+    for ref in ref_items:
+        if not isinstance(ref, dict):
+            warnings.append(f"malformed_message_ref:{type(ref).__name__}")
+            continue
+        field = ref.get("field")
+        ids = _string_list(ref.get("message_ids", ref.get("evidence_ids", [])))
+        if not isinstance(field, str) or not field.strip() or not ids:
+            warnings.append("malformed_message_ref:missing_field_or_ids")
+            continue
+        refs.append({"field": field.strip(), "message_ids": ids})
+    payload["message_refs"] = refs
+
+    raw_trend_ids = payload.get("trend_evidence_ids", [])
+    if isinstance(raw_trend_ids, (str, list)):
+        payload["trend_evidence_ids"] = _string_list(raw_trend_ids)
+    else:
+        payload["trend_evidence_ids"] = []
+        if raw_trend_ids:
+            warnings.append("malformed_trend_evidence_ids")
+
+    for key in ("positions", "terms"):
+        value = payload.get(key, [])
+        if not isinstance(value, list):
+            payload[key] = []
+            if value:
+                warnings.append(f"malformed_{key}")
+            continue
+        kept = [item for item in value if isinstance(item, dict)]
+        if len(kept) != len(value):
+            warnings.append(f"malformed_{key}_item")
+        payload[key] = kept
+    return warnings
+
+
 def validate_story_payload(payload: dict, valid_ids: list[str]) -> list[str]:
     """输出校验（AR-05 第二道防线 + CQ 判据）。
 
     返回警告列表；硬错误抛 AnalysisError。枚举值越界 = 硬错误（AR-12 防污染）。
     """
-    warnings = []
-    if not payload.get("title"):
+    if not isinstance(payload, dict):
+        raise AnalysisError("payload_not_object")
+    warnings = _normalize_payload_shapes(payload)
+    if not isinstance(payload.get("title"), str) or not payload.get("title", "").strip():
         raise AnalysisError("missing_title")
-    if not payload.get("embedded_significance"):
+    if (not isinstance(payload.get("embedded_significance"), str)
+            or not payload.get("embedded_significance", "").strip()):
         raise AnalysisError("missing_embedded_significance")  # §5.5 硬要求
     trend = payload.get("trend_class", "")
     if trend and trend not in TREND_CLASSES:
@@ -187,12 +251,20 @@ def build_graph(db: Session, client: LLMClient, sleep_fn=None):
         thread = db.get(Thread, state["thread_id"])
         system, user = build_story_prompt(thread.subject_norm, state["messages_block"])
         kwargs = {"sleep_fn": sleep_fn} if sleep_fn else {}
+        def output_validator(content: str) -> None:
+            payload = extract_json(content)
+            validate_story_payload(payload, state.get("valid_ids", []))
+
         result, _attempts = run_with_retry(
             db, client, system, user, thread.id,
-            story_id=state.get("story_id"), run_id=state.get("run_id"), **kwargs)
+            story_id=state.get("story_id"), run_id=state.get("run_id"),
+            output_validator=output_validator, **kwargs)
         if not result.ok:
-            return {"error_class": result.error_class or result.status,
-                    "fail_reason": result.error_class or result.status}
+            error_class = result.error_class or result.status
+            fail_reason = error_class
+            if result.status == "parse_error" and result.error_message:
+                fail_reason = result.error_message
+            return {"error_class": error_class, "fail_reason": fail_reason}
         return {"llm_content": result.content}
 
     def validate(state: AnalysisState) -> dict:
