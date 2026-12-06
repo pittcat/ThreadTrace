@@ -10,9 +10,12 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import AppSetting, NoiseEntry, PatchSeries, Pin, RawMessage, Thread
+from app.db.models import (AppSetting, NOISE_SKIP_REASON, NoiseEntry, PatchSeries,
+                           Pin, RawMessage, STORY_STATUS_SKIPPED, Story, Thread,
+                           is_noise_skip_story)
 from app.scoring.engine import (classify_lifecycle, classify_noise, classify_trend,
-                                detect_signals, embedded_relevance_weighted,
+                                detect_series_markers, detect_signals,
+                                embedded_relevance_weighted,
                                 base_score, maintainer_emails, match_domain_tags,
                                 TRIVIAL_CLEANUP_RE)
 
@@ -48,7 +51,27 @@ def thread_messages(db: Session, thread_id: int) -> list[dict]:
              "in_reply_to": m.in_reply_to} for m in rows]
 
 
-def rescore_thread(db: Session, thread: Thread, weights: dict) -> Thread:
+def _drop_noise_skip_placeholder(db: Session, thread_id: int) -> None:
+    """删除该线程的降噪跳过占位故事（status=skipped / 历史 failed+noise_filtered）。"""
+    story = db.scalar(select(Story).where(Story.thread_id == thread_id))
+    if is_noise_skip_story(story):
+        db.delete(story)
+
+
+def _normalize_skip_placeholder(story: Story | None) -> None:
+    """历史数据归一：门控跳过曾被记成 failed + noise_filtered。
+
+    模型从未被调用却报"分析失败"——前端会把它渲染成"⚠ 分析失败"。
+    归一为 skipped，让"跳过"与"失败"在数据层就分得清（§记账口径）。
+    """
+    if story is None:
+        return
+    if story.status == "failed" and (story.fail_reason or "") == NOISE_SKIP_REASON:
+        story.status = STORY_STATUS_SKIPPED
+
+
+def rescore_thread(db: Session, thread: Thread, weights: dict,
+                   skip_story_ids: set[int] | None = None) -> Thread:
     """重算单线程全部确定性分数/分类/噪声/生命周期。
 
     跨版本系列语义（CQ-06 实测修正）：系列互链线程共享信号池与最大版本数——
@@ -72,9 +95,14 @@ def rescore_thread(db: Session, thread: Thread, weights: dict) -> Thread:
     tag_hits = match_domain_tags(thread.community, f"{thread.subject_norm}\n{combined}")
     thread.domain_tags_json = json.dumps(sorted(tag_hits.keys()), ensure_ascii=False)
 
+    # 补丁系列判定必须读原始主题（AR-01 的 subject_norm 已剥掉 [PATCH vN m/n] 前缀，
+    # 用归一化主题判定会把真实补丁系列判成 0 分 → below_threshold → 误杀）。
+    markers = detect_series_markers([m.get("subject") or "" for m in messages])
+    version_count = max(version_count, markers["max_version"])
+
     features = {
-        "is_patch_series": version_count > 0 or "[patch" in thread.subject_norm,
-        "is_rfc": "[rfc" in (messages[0]["subject"].lower() if messages else ""),
+        "is_patch_series": markers["is_patch_series"] or version_count > 0,
+        "is_rfc": markers["is_rfc"],
         "version_count": version_count,
         "maintainer_participation": signals["maintainer_participation"],
         "interest_tag_hits": list(tag_hits),
@@ -99,7 +127,8 @@ def rescore_thread(db: Session, thread: Thread, weights: dict) -> Thread:
         stall_days)
     thread.trend_class = trend
     thread.lifecycle_stage = classify_lifecycle(
-        thread.subject_norm, signals, version_count, stall_days)
+        thread.subject_norm, signals, version_count, stall_days,
+        is_rfc=markers["is_rfc"])
 
     # 降噪（REQ-B4）：钉住线程豁免过滤（REQ-D4）；规则名必录
     rule, detail = classify_noise(
@@ -118,21 +147,38 @@ def rescore_thread(db: Session, thread: Thread, weights: dict) -> Thread:
         existing.rule_name = rule
         existing.detail = detail
         existing.score = thread.noise_score
+        # 线程仍被降噪：占位故事保留，但归一为 skipped（不是失败）
+        _normalize_skip_placeholder(
+            db.scalar(select(Story).where(Story.thread_id == thread.id)))
     else:
         thread.noise_score = 0.0
         if thread.status == "filtered":
             thread.status = "pending"
         if existing is not None:
             db.delete(existing)
+        # 线程已不在降噪集合里 → 它身上的门控跳过占位是陈旧物：
+        # 删掉（模型从未被调用，不算分析产物），让线程重新进入自动分析候选。
+        if skip_story_ids is None:
+            skip_story_ids = _skip_story_thread_ids(db)
+        if thread.id in skip_story_ids:
+            _drop_noise_skip_placeholder(db, thread.id)
+            skip_story_ids.discard(thread.id)
     db.flush()
     return thread
+
+
+def _skip_story_thread_ids(db: Session) -> set[int]:
+    """带门控跳过占位故事的线程 id 集合（占位 = 模型从未被调用）。"""
+    rows = db.scalars(select(Story)).all()
+    return {s.thread_id for s in rows if is_noise_skip_story(s)}
 
 
 def rescore_threads(db: Session) -> int:
     """全量重算。返回处理线程数。"""
     weights = load_weights(db)
     threads = db.scalars(select(Thread)).all()
+    skip_story_ids = _skip_story_thread_ids(db)
     for t in threads:
-        rescore_thread(db, t, weights)
+        rescore_thread(db, t, weights, skip_story_ids=skip_story_ids)
     db.commit()
     return len(threads)

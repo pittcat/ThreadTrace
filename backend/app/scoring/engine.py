@@ -86,6 +86,42 @@ def embedded_relevance(subject: str, body: str, community: str = "linux",
     return embedded_relevance_weighted(hits, weights or {})
 
 
+# ---------------- 补丁系列标记识别（AR-01 前缀陷阱） ----------------
+#
+# AR-01 的主题归一化会剥掉 [PATCH v2 2/4] / [RFC ...] / [PULL 0/3] 前缀，
+# 所以"是不是补丁系列"这类判定必须读原始主题（RawMessage.subject_raw）。
+# 用归一化主题判定 → 真实补丁系列基础分归零 → below_threshold → 被降噪误杀（CQ-04）。
+
+PATCH_SERIES_RE = re.compile(r"\[patch\b", re.IGNORECASE)
+# [PULL 0/3] / [PULL for-11.2 0/4] —— 内核/模拟器式的补丁系列投递；
+# 必须带序号才算系列（"[PULL REQUEST]" 之类不是补丁投递）。
+PULL_SERIES_RE = re.compile(r"\[pull\b[^\]]*\d+/\d+", re.IGNORECASE)
+RFC_SERIES_RE = re.compile(r"\[rfc\b", re.IGNORECASE)
+SERIES_VERSION_RE = re.compile(r"\[(?:patch|rfc)[^\]]*?v(\d+)", re.IGNORECASE)
+
+
+def detect_series_markers(subjects: list[str]) -> dict:
+    """从原始主题列表判定补丁系列/RFC 标记与系列版本号。
+
+    返回 {"is_patch_series", "is_rfc", "max_version"}。subjects 为原始主题
+    （未归一化）列表；主题归一化会剥掉前缀，用归一化主题判定必然漏判。
+    """
+    is_patch = False
+    is_rfc = False
+    max_version = 0
+    for raw in subjects:
+        if not raw:
+            continue
+        if PATCH_SERIES_RE.search(raw) or PULL_SERIES_RE.search(raw):
+            is_patch = True
+        if RFC_SERIES_RE.search(raw):
+            is_rfc = True
+        m = SERIES_VERSION_RE.search(raw)
+        if m:
+            max_version = max(max_version, int(m.group(1)))
+    return {"is_patch_series": is_patch, "is_rfc": is_rfc, "max_version": max_version}
+
+
 # ---------------- 基础分（REQ-B1） ----------------
 
 def base_score(features: dict) -> tuple[float, list[str]]:
@@ -242,12 +278,16 @@ def classify_trend(signals: dict, version_count: int, message_count: int,
 # ---------------- 生命周期阶段初判（REQ-C2） ----------------
 
 def classify_lifecycle(subject: str, signals: dict, version_count: int,
-                       stall_days: float) -> str:
+                       stall_days: float, is_rfc: bool | None = None) -> str:
     """确定性初判；LLM 分析可修正但必须在枚举内（CQ-02）。
 
     优先级：merged > rejected > maintainer_block > accepted > stalled > rfc > vN_review。
+
+    is_rfc 可由调用方直接给出——AR-01 的主题归一化会剥掉 "[RFC ...]" 前缀，
+    用归一化主题判断会让 RFC 阶段永远不可达。
     """
-    is_rfc = bool(re.search(r"\[rfc", subject, re.I))
+    if is_rfc is None:
+        is_rfc = bool(re.search(r"\[rfc", subject, re.I))
     if signals.get("landed_evidence"):
         return "merged"
     if signals.get("maintainer_negative") and stall_days >= 30:
@@ -270,18 +310,14 @@ def score_thread_features(messages: list[dict], subject: str,
                           interest_tags: list[str] | None = None) -> dict:
     """从消息集合提取打分特征。供 rescore 与单测复用。"""
     signals = detect_signals(messages, maintainer_set)
-    versions = set()
-    is_patch = False
-    for msg in messages:
-        subj = msg.get("subject") or subject
-        if "[patch" in subj.lower() or "[rfc" in subj.lower():
-            is_patch = True
+    markers = detect_series_markers([msg.get("subject") or subject for msg in messages])
+    is_patch = markers["is_patch_series"] or markers["is_rfc"]
     combined = "\n".join((m.get("body") or "")[:1000] for m in messages)
     tag_hits = match_domain_tags("linux", f"{subject}\n{combined}")  # community 由调用方覆盖
     return {
         "is_patch_series": is_patch,
         "is_rfc": bool(re.search(r"\[rfc", subject, re.I)),
-        "version_count": len(versions) or 1,
+        "version_count": markers["max_version"] or 1,
         "maintainer_participation": signals["maintainer_participation"],
         "interest_tag_hits": list(tag_hits),
         "trivial_cleanup": bool(TRIVIAL_CLEANUP_RE.search(subject)),

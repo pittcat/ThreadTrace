@@ -27,8 +27,8 @@ from app.analysis.llm_client import LLMClient
 from app.analysis.prompts import PROMPT_VERSION, TREND_CLASSES, build_story_prompt
 from app.analysis.retry import run_with_retry
 from app.analysis.sanitize import sanitize_email_body, wrap_untrusted
-from app.db.models import (AnalysisRun, LIFECYCLE_STAGES, RawMessage, Story,
-                           Term, Thread)
+from app.db.models import (AnalysisRun, LIFECYCLE_STAGES, NOISE_SKIP_REASON,
+                           RawMessage, STORY_STATUS_SKIPPED, Story, Term, Thread)
 
 logger = logging.getLogger(__name__)
 
@@ -287,8 +287,9 @@ def build_graph(db: Session, client: LLMClient, sleep_fn=None):
             db.add(story)
             db.flush()
         if state.get("skipped"):
-            story.status = "failed"
-            story.fail_reason = state.get("skip_reason", "skipped")
+            # 降噪门控跳过：模型从未被调用——记 skipped 而非 failed（跳过不是失败）。
+            story.status = STORY_STATUS_SKIPPED
+            story.fail_reason = state.get("skip_reason", NOISE_SKIP_REASON)
             db.flush()
             return {}
         if state.get("error_class"):
@@ -398,6 +399,9 @@ def analyze_thread(db: Session, thread: Thread, client: LLMClient,
         story = db.scalar(select(Story).where(Story.thread_id == thread.id))
         if story.status == "completed":
             run.status = "success"
+        elif story.status == STORY_STATUS_SKIPPED:
+            run.status = "skipped"
+            run.error_class = (story.fail_reason or "")[:32]
         else:
             run.status = "failed"
             run.error_class = final.get("error_class", "") or (story.fail_reason or "")[:32]

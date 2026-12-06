@@ -16,11 +16,12 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.base import SessionLocal
-from app.db.models import Story, Thread
+from app.db.models import (NOISE_SKIP_REASON, STORY_STATUS_SKIPPED, Story,
+                           Thread, is_noise_skip_story)
 from app.services.analyze_service import analyze_thread_by_id, make_client
 
 logger = logging.getLogger(__name__)
@@ -31,11 +32,26 @@ _jobs_guard = threading.Lock()
 
 
 def pending_analysis_threads(db: Session) -> list[Thread]:
-    """从未分析过的线程（无 Story 行），按价值降序。"""
-    analyzed_ids = select(Story.thread_id)
+    """从未分析过的线程（无 Story 行），按价值降序。
+
+    降噪门控跳过（模型从未被调用）不算"分析过"——占位故事不能永久挡住线程。
+    否则线程一旦被降噪误杀，就再也没有机会进入自动分析候选（历史 failed+
+    noise_filtered 占位同样按跳过处理）。
+    """
+    skip_story_ids = select(Story.thread_id).where(
+        or_(
+            Story.status == STORY_STATUS_SKIPPED,
+            and_(Story.status == "failed",
+                 Story.fail_reason == NOISE_SKIP_REASON),
+        )
+    )
+    real_analysis_ids = select(Story.thread_id).where(
+        Story.thread_id.not_in(skip_story_ids))
     rows = db.scalars(
         select(Thread)
-        .where(Thread.id.not_in(analyzed_ids))
+        .where(Thread.id.not_in(real_analysis_ids))
+        # 仍被降噪过滤的线程不占自动批次名额——门控会跳过它们，纯浪费调度
+        .where(or_(Thread.status != "filtered", Thread.whitelist_boost.is_(True)))
         .order_by(Thread.relevance_score.desc(),
                   Thread.base_score.desc(),
                   Thread.last_activity_at.desc())

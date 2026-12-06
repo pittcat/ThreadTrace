@@ -96,3 +96,54 @@ def test_auto_path_still_respects_noise_gate(client, db):
 
     story = analyze_thread_by_id(db, t.id, client=MockLLMClient())  # 无 bypass
     assert story.fail_reason == "noise_filtered"
+
+
+# ---------- 回归：补丁系列不得被误判为噪声（CQ-04 误杀率 ≤5%） ----------
+
+def _make_patch_series_thread(db, subject_norm, subject_raw):
+    """补丁系列线程：原始主题带 [PATCH vN m/n]，归一化主题已按 AR-01 剥掉前缀。"""
+    t = Thread(community="linux", root_message_id=f"<root-ps-{abs(hash(subject_raw))}>",
+               subject_norm=subject_norm,
+               started_at=NOW - timedelta(days=1), last_activity_at=NOW,
+               domain_tags_json=json.dumps(["riscv"]),
+               relevance_score=0.0, base_score=0.0, status="pending")
+    db.add(t)
+    db.commit()
+    db.add(RawMessage(message_id=f"<m-ps-{abs(hash(subject_raw))}@test>",
+                      canonical_key=f"ck-ps-{abs(hash(subject_raw))}",
+                      thread_id=t.id, community="linux", subject_norm=subject_norm,
+                      sender_email="dev@example.com", sender_name="Dev",
+                      subject_raw=subject_raw, sent_at=NOW - timedelta(hours=5),
+                      body_raw="Reviewed the change, no objections from my side.",
+                      source_url="https://example.com/m1",
+                      source_ids_json=json.dumps(["linux:riscv"])))
+    db.commit()
+    return t
+
+
+def test_patch_series_thread_is_not_noise_killed(client, db):
+    """真实补丁系列线程被噪声过滤 = 误杀（CQ-04 ≤5%）。
+
+    打分特征必须读原始主题：AR-01 的主题归一化会剥掉 [PATCH vN m/n] 前缀，
+    用归一化主题判定补丁系列 → 基础分归零 → below_threshold → 降噪。
+    """
+    t = _make_patch_series_thread(
+        db,
+        subject_norm="x86: support avx10.3 cvt_bf16 instructions",
+        subject_raw="Re: [PATCH v2 2/4] x86: Support x86 Intel AVX10.3 CVT_BF16 instructions")
+    rescore_threads(db)
+    db.refresh(t)
+    assert t.status != "filtered", "补丁系列线程被误判为噪声"
+    assert t.base_score >= 2.0, f"补丁系列基础分应为 +2 起，实际 {t.base_score}"
+    assert db.query(NoiseEntry).filter_by(thread_id=t.id).count() == 0
+
+
+def test_trivial_patch_still_filtered_by_rule(client, db):
+    """琐碎补丁仍按规则过滤（夹具 l4_trivial 期望）：修复不能把真噪音放进来。"""
+    t = _make_patch_series_thread(db, subject_norm="fix typo in comment",
+                                  subject_raw="[PATCH] fix typo in comment")
+    rescore_threads(db)
+    db.refresh(t)
+    assert t.status == "filtered"
+    entry = db.query(NoiseEntry).filter_by(thread_id=t.id).one()
+    assert entry.rule_name == "trivial_cleanup"

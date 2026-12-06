@@ -145,3 +145,47 @@ def test_weekly_source_diversity_guarantee(client, db):
     assert nuttx_items[0].get("diversity_pick") is True
     mm_count = sum(1 for it in deep if it["thread_id"] != nuttx.id)
     assert mm_count >= 7, "高分 mm 线程的主体席位不受保底挤压"
+
+
+# ---------- 降噪门控跳过不得永久挡住自动分析 ----------
+
+def test_noise_skip_placeholder_does_not_block_reanalysis(client, db):
+    """门控跳过占位（模型从未被调用）不算"分析过"。
+
+    否则线程一旦被降噪误杀，占位故事会把它永久挡在自动分析候选之外——
+    降噪解除后也永远不会被分析。
+    """
+    from app.db.models import NOISE_SKIP_REASON
+    t = _make_thread(db, "qemu: released from noise", relevance=0.6, base=3.0)
+    # 历史数据形态：门控跳过曾被记成 failed + noise_filtered
+    db.add(Story(thread_id=t.id, status="failed", fail_reason=NOISE_SKIP_REASON,
+                 title=""))
+    db.commit()
+
+    pending_ids = [x.id for x in pending_analysis_threads(db)]
+    assert t.id in pending_ids, "降噪跳过占位不得挡住自动分析候选"
+
+    # 新形态：skipped 状态同样不算分析过
+    db.query(Story).filter_by(thread_id=t.id).update(
+        {"status": "skipped", "fail_reason": NOISE_SKIP_REASON})
+    db.commit()
+    pending_ids = [x.id for x in pending_analysis_threads(db)]
+    assert t.id in pending_ids, "skipped 占位不得挡住自动分析候选"
+
+
+def test_real_analysis_failure_still_blocks_auto_retry(client, db):
+    """真正的分析失败仍走手动重试通道——不在每个采集周期重复烧 token。"""
+    t = _make_thread(db, "qemu: genuinely failed analysis", relevance=0.6, base=3.0)
+    db.add(Story(thread_id=t.id, status="failed", fail_reason="parse_error", title=""))
+    db.commit()
+    pending_ids = [x.id for x in pending_analysis_threads(db)]
+    assert t.id not in pending_ids, "真实失败不应进入自动重试候选"
+
+
+def test_still_filtered_thread_does_not_consume_batch_slot(client, db):
+    """仍被降噪过滤的线程不占自动批次名额（门控会跳过，纯浪费调度）。"""
+    t = _make_thread(db, "qemu: still noise filtered", relevance=0.6, base=3.0)
+    t.status = "filtered"
+    db.commit()
+    pending_ids = [x.id for x in pending_analysis_threads(db)]
+    assert t.id not in pending_ids

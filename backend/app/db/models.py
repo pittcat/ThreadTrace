@@ -127,8 +127,17 @@ class PatchSeries(Base):
     __table_args__ = (UniqueConstraint("thread_id", "subject_base", "version", "patch_index", name="uq_series_version_patch"),)
 
 
+# 降噪门控跳过（relevance_gate 拦截，模型从未被调用）——不是分析失败。
+# 跳过与失败必须分开记账：失败进"分析成功率"，跳过进"降噪说明"。
+STORY_STATUS_SKIPPED = "skipped"
+NOISE_SKIP_REASON = "noise_filtered"
+
+
 class Story(Base):
-    """故事卡 = 分析产物的持久化。status 支持 pending/failed 重试(§7 密钥重试路径)。"""
+    """故事卡 = 分析产物的持久化。status 支持 pending/failed 重试(§7 密钥重试路径)。
+
+    status=skipped：降噪门控跳过（未消耗模型调用），不计入分析失败。
+    """
     __tablename__ = "stories"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id"), unique=True, index=True)
@@ -146,6 +155,21 @@ class Story(Base):
     analysis_run_id: Mapped[int | None] = mapped_column(ForeignKey("analysis_runs.id"), index=True)  # 生成它的运行
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+def is_noise_skip_story(story: "Story | None") -> bool:
+    """降噪门控跳过的占位故事——不是分析失败。
+
+    relevance_gate 在分析前拦下降噪线程：模型从未被调用（§2.4 成本控制）。
+    这类记录必须与真正的分析失败分开：不算进日报故事卡、不算进月报失败数，
+    但线程脱离降噪后要能重新进入分析候选。
+    """
+    if story is None:
+        return False
+    if story.status == STORY_STATUS_SKIPPED:
+        return True
+    # 历史数据：门控跳过曾被记成 failed + noise_filtered
+    return story.status == "failed" and (story.fail_reason or "") == NOISE_SKIP_REASON
 
 
 class AnalysisRun(Base):

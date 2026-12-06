@@ -16,7 +16,7 @@ from app.core.crypto import encrypt, scrub
 from app.db.base import get_db
 from app.db.models import (AnalysisAttempt, AppSetting, FetchRun, ModelCredential,
                            NoiseEntry, Pin, RawMessage, Report, Source, Story,
-                           Term, Thread)
+                           Term, Thread, is_noise_skip_story)
 from app.reports.provenance import sanitize_report_content
 
 logger = logging.getLogger(__name__)
@@ -459,10 +459,27 @@ def daily_report(date: str, db: Session = Depends(get_db)):
     if report:
         return sanitize_report_content(db, json.loads(report.content_json))
     # 无预生成报告时实时组装（M1 切片行为保留；正式路径走 POST generate）
-    from app.reports.daily import utc_window_for_date
+    from app.reports.daily import noise_view, utc_window_for_date
     start, end = utc_window_for_date(date)
     stories = db.scalars(select(Story).order_by(Story.id.desc()).limit(50)).all()
-    reportable = [s for s in stories if story_reportable(db, s)]
+    # 降噪线程与门控跳过占位都不进故事清单（与持久化路径同构，见 app/reports/daily.py）
+    noise_ids = {n.thread_id for n in db.scalars(select(NoiseEntry)).all()}
+    pinned_ids = {p.thread_id for p in db.scalars(select(Pin)).all()}
+    kept = []
+    for st in stories:
+        if st.thread_id in noise_ids and st.thread_id not in pinned_ids:
+            continue
+        if is_noise_skip_story(st):
+            continue
+        kept.append(st)
+    reportable = [s for s in kept if story_reportable(db, s)]
+    mock_excluded_count = len(kept) - len(reportable)
+    # 降噪说明：本路径不做日窗口收窄（实时切片 = 全库最近 N 条故事），
+    # 所以降噪视图也覆盖全库降噪记录——规则名透明（REQ-B4）。
+    # 持久化路径按日窗口收窄，两条路径各自内部自洽。
+    noise_rows = db.scalars(select(NoiseEntry)).all()
+    noise_items, noise_stats = noise_view(
+        noise_rows, {n.thread_id: db.get(Thread, n.thread_id) for n in noise_rows})
     # 与持久化报告同构的时间元信息：实时组装的"生成时间"即打开瞬间
     now = datetime.now(timezone.utc)
     window_msgs = db.scalars(select(RawMessage).where(
@@ -485,7 +502,10 @@ def daily_report(date: str, db: Session = Depends(get_db)):
                        "semantics": "utc_half_open"},
             "source_activity": source_activity,
             "stories": [story_card(db, s) for s in reportable],
-            "mock_excluded_count": len(stories) - len(reportable),
+            "filtered_out_count": noise_stats["total"],  # 与规则分桶同源
+            "mock_excluded_count": mock_excluded_count,
+            "noise_entries": noise_items,
+            "noise_stats": noise_stats,
             "generated": "live",
             "generated_at": now.isoformat()}
 

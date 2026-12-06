@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.analysis.provenance import story_reportable
 from app.db.models import (NoiseEntry, Pin, PatchSeries, RawMessage, Report,
-                           Story, Term, Thread)
+                           Story, Term, Thread, is_noise_skip_story)
 from app.reports.daily import build_story_item
 from app.scoring.engine import (classify_trend, detect_signals,
                                 maintainer_emails)
@@ -285,7 +285,10 @@ def generate_monthly(db: Session, month_key: str) -> dict:
         1 for s in stories_by_thread.values()
         if s.status == "completed" and story_reportable(db, s)
     )
-    failed = sum(1 for s in stories_by_thread.values() if s.status == "failed")
+    # 降噪门控跳过不是分析失败——不能计入失败数（否则成功率被跳过量拉低）
+    failed = sum(1 for s in stories_by_thread.values()
+                 if s.status == "failed" and not is_noise_skip_story(s))
+    skipped = sum(1 for s in stories_by_thread.values() if is_noise_skip_story(s))
     terms = db.scalars(select(Term)).all()
     new_terms_month = [t for t in terms
                        if t.created_at and start <= aware(t.created_at) < end]
@@ -294,6 +297,7 @@ def generate_monthly(db: Session, month_key: str) -> dict:
         "messages_collected": len(month_msgs),
         "stories_completed": completed,
         "stories_failed": failed,
+        "stories_noise_skipped": skipped,
         "stories_mock_excluded": mock_excluded_count,
         "analysis_success_rate": round(completed / max(completed + failed, 1) * 100, 1),
         "noise_filtered": len([t for t in active if t.id in noise_ids]),

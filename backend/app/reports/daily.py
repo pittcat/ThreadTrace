@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.analysis.provenance import story_reportable
 from app.db.models import (NoiseEntry, Pin, RawMessage, Report, Story, Term,
-                           Thread)
+                           Thread, is_noise_skip_story)
 from app.scoring.service import load_weights
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,28 @@ def build_story_item(db: Session, story: Story, thread: Thread,
     return item
 
 
+def noise_view(entries: list[NoiseEntry], threads: dict[int, Thread]) -> tuple[list[dict], dict]:
+    """降噪说明条目 + 规则分桶统计（REQ-B4：规则名透明）。
+
+    两条日报路径（持久化生成 / 实时组装）共用同一口径。
+    """
+    items: list[dict] = []
+    by_rule: dict[str, int] = {}
+    for n in entries:
+        t = threads.get(n.thread_id)
+        if t is None:
+            continue
+        items.append({
+            "thread_id": t.id,
+            "subject": t.subject_norm,
+            "rule_name": n.rule_name,
+            "detail": n.detail,
+            "community": t.community,
+        })
+        by_rule[n.rule_name] = by_rule.get(n.rule_name, 0) + 1
+    return items, {"total": len(items), "by_rule": by_rule}
+
+
 def generate_daily(db: Session, date: str) -> dict:
     """生成某日日报并落库（upsert by kind+period_key）。返回内容 dict。"""
     start, end = utc_window_for_date(date)
@@ -134,6 +156,8 @@ def generate_daily(db: Session, date: str) -> dict:
             continue  # 降噪过滤（钉住豁免，REQ-D4）
         if story is None:
             continue
+        if is_noise_skip_story(story):
+            continue  # 降噪门控跳过：不是分析结果，不进日报故事卡
         if not story_reportable(db, story):
             mock_excluded_count += 1
             continue  # mock 演示产物不得冒充正式分析（生产模式隔离）
@@ -155,23 +179,17 @@ def generate_daily(db: Session, date: str) -> dict:
 
     # 降噪说明（REQ-B4：规则名透明）
     noise_rows = db.scalars(select(NoiseEntry)).all()
-    noise_items = []
+    window_noise_rows = []
     for n in noise_rows:
         t = db.get(Thread, n.thread_id)
         if not t:
             continue
         if not (start <= t.last_activity_at.replace(tzinfo=timezone.utc) < end):
             continue
-        noise_items.append({
-            "thread_id": t.id, "subject": t.subject_norm,
-            "rule_name": n.rule_name, "detail": n.detail,
-            "community": t.community,
-        })
-    # 规则名分桶统计，日报折叠展示
-    by_rule: dict[str, int] = {}
-    for n in noise_items:
-        by_rule[n["rule_name"]] = by_rule.get(n["rule_name"], 0) + 1
-    noise_stats = {"total": len(noise_items), "by_rule": by_rule}
+        window_noise_rows.append(n)
+    noise_items, noise_stats = noise_view(
+        window_noise_rows,
+        {n.thread_id: db.get(Thread, n.thread_id) for n in window_noise_rows})
 
     generation_run_id = str(uuid.uuid4())
     content = {

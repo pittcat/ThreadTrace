@@ -193,3 +193,97 @@ def test_reports_api_endpoints(client, db):
     week_key = f"{iso[0]}-W{iso[1]:02d}"
     client.post(f"/api/reports/weekly/{week_key}/generate")
     assert client.get(f"/api/reports/weekly/{week_key}").status_code == 200
+
+
+# ---------- IT-10：日报降噪透明（噪声线程不是"分析失败"卡片） ----------
+
+def _make_noise_thread(db, subject="upstream topic with no configured keyword"):
+    """一个会被噪声规则拦下的线程（基础分 0 → below_threshold）。"""
+    t = Thread(community="linux", root_message_id=f"<root-noise-{subject[:12]}>",
+               subject_norm=subject, started_at=NOW - timedelta(days=2),
+               last_activity_at=NOW, domain_tags_json=json.dumps([]),
+               base_score=0.0, status="pending")
+    db.add(t)
+    db.commit()
+    db.add(RawMessage(message_id=f"<mn-{t.id}@test>", canonical_key=f"ckn-{t.id}",
+                      thread_id=t.id, community="linux", subject_norm=subject,
+                      sender_email="dev@example.com", sender_name="Dev",
+                      subject_raw=subject, sent_at=NOW - timedelta(hours=20),
+                      body_raw="plain body text without any configured domain keyword",
+                      source_url="https://example.com/m1",
+                      source_ids_json=json.dumps(["linux:mm"])))
+    db.commit()
+    return t
+
+
+def _make_gate_skip_story(db, thread):
+    """模拟 relevance_gate 跳过留下的占位故事：未消耗模型调用。"""
+    story = Story(thread_id=thread.id, status="failed", fail_reason="noise_filtered",
+                  title="")
+    db.add(story)
+    db.commit()
+    return story
+
+
+def test_it10_daily_report_excludes_noise_threads_with_rule_names(client, db):
+    """降噪线程不得以"分析失败"卡片出现在日报；降噪说明必须带规则名（REQ-B4）。"""
+    t = _make_noise_thread(db)
+    _make_gate_skip_story(db, t)
+    rescore_threads(db)
+    db.refresh(t)
+    assert t.status == "filtered"
+
+    date = NOW.strftime("%Y-%m-%d")
+    resp = client.post(f"/api/reports/daily/{date}/generate")
+    assert resp.status_code == 200
+    content = resp.json()
+    # 降噪线程不进故事清单
+    assert all(s.get("thread_id") != t.id for s in content["stories"])
+    # 降噪说明带规则名
+    assert content["noise_stats"]["total"] >= 1
+    assert "below_threshold" in content["noise_stats"]["by_rule"]
+    entry = next(n for n in content["noise_entries"] if n["thread_id"] == t.id)
+    assert entry["rule_name"] == "below_threshold"
+
+
+def test_it10_live_daily_report_excludes_noise_threads(client, db):
+    """实时组装路径（无预生成报告时）必须与持久化路径同构：噪声线程不进清单。"""
+    t = _make_noise_thread(db)
+    _make_gate_skip_story(db, t)
+    rescore_threads(db)
+    db.refresh(t)
+    assert t.status == "filtered"
+
+    date = NOW.strftime("%Y-%m-%d")
+    resp = client.get(f"/api/reports/daily/{date}")
+    assert resp.status_code == 200
+    content = resp.json()
+    assert content["generated"] == "live"
+    assert all(s.get("thread_id") != t.id for s in content["stories"])
+    assert content["noise_stats"]["total"] >= 1
+    assert "below_threshold" in content["noise_stats"]["by_rule"]
+
+
+def test_it10_noise_gate_skip_is_not_analysis_failure(client, db):
+    """门控跳过必须记 skipped 而非 failed——跳过不是失败（记账口径）。
+
+    修 bug 前：模型从未被调用，却记成 status=failed / fail_reason=noise_filtered，
+    日报显示"⚠ 分析失败"，月报分析成功率被跳过量拉低。
+    """
+    from app.analysis.mock import MockLLMClient
+    from app.services.analyze_service import analyze_thread_by_id
+
+    t = _make_noise_thread(db)
+    rescore_threads(db)
+    db.refresh(t)
+    assert t.status == "filtered"
+
+    story = analyze_thread_by_id(db, t.id, client=MockLLMClient())  # 无 bypass
+    assert story.status == "skipped", f"门控跳过应记 skipped，实际 {story.status}"
+    assert story.fail_reason == "noise_filtered"
+
+    # 月报口径：跳过不计入失败数，另计跳过数
+    month_key = NOW.strftime("%Y-%m")
+    report = generate_monthly(db, month_key)
+    assert report["numbers"]["stories_failed"] == 0
+    assert report["numbers"]["stories_noise_skipped"] >= 1

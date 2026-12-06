@@ -78,6 +78,17 @@ export default function StoryView() {
         </div>
       )}
 
+      {story.status === 'skipped' && (
+        <div className="card">
+          <p className="dim">
+            该线程被降噪规则过滤，<strong>未调用模型</strong>（不是分析失败）。
+            脱离降噪后会自动重新进入分析候选，也可在此手动触发。
+          </p>
+          <button className="btn small" disabled={busy} onClick={retry}>{busy ? '分析中…' : '手动分析（绕过降噪）'}</button>
+          {msg && <p className="dim">{msg}</p>}
+        </div>
+      )}
+
       {story.status === 'failed' && !needsRealReanalysis && (
         <div className="card">
           <p className="error-text">分析失败：{story.fail_reason}</p>
